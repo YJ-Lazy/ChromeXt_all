@@ -17,6 +17,7 @@ import org.matrix.chromext.hook.PageMenuHook
 import org.matrix.chromext.hook.PreferenceHook
 import org.matrix.chromext.hook.UserScriptHook
 import org.matrix.chromext.hook.WebViewHook
+import org.matrix.chromext.hook.WebUnlockExtension
 import org.matrix.chromext.utils.Log
 import org.matrix.chromext.utils.LogRecorder
 import org.matrix.chromext.utils.findMethodOrNull
@@ -166,6 +167,10 @@ class MainHook : XposedModule() {
         fun initializeQuark(application: Application) {
           if (initialized) return
           initialized = true
+          if (processName == lpparam.packageName) {
+            runCatching { WebUnlockExtension.install(application.classLoader) }
+                .onFailure { Log.ex(it, "[WebUnlock] initialization failed") }
+          }
           runCatching {
             Chrome.init(application, lpparam.packageName)
             LogRecorder.initialize(application)
