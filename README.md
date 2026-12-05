@@ -113,3 +113,8 @@ Windows 使用 `gradlew.bat`。构建及产物以 [GitHub Actions](https://githu
 [项目许可证](LICENSE) · [Violentmonkey MIT 许可证](third_party/violentmonkey/LICENSE) · [原版 README](README.upstream.md)
 
 原版文档中的安装及兼容性说明不代表本项目的支持承诺。
+
+
+## WebUnlock 网页访问工具（夸克）
+
+集成 [WebUnlock 0.1.0](https://github.com/YJ-Lazy/WebUnlock) 的只读诊断与手动导航能力。夸克 CX 悬浮菜单 → 网页访问工具，可填写原始 HTTP(S) 地址并选择其他浏览器。模块日志使用 `[WebUnlock]` 标记，保留现有安全检测，不修改拦截结果；不记录网址参数。其他浏览器暂不启用该扩展。
