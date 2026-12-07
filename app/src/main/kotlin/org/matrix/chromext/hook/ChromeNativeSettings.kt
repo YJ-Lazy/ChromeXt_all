@@ -59,7 +59,8 @@ object ChromeNativeSettings {
         dismiss(fragment)
         val token = Any()
         val task = Runnable {
-          if (tokens.remove(fragment) !== token) return@Runnable
+          if (tokens[fragment] !== token) return@Runnable
+          tokens.remove(fragment)
           pending.remove(fragment)
           if (view.isAttachedToWindow && view.isShown) {
             runCatching { attach(fragment, view) }
