@@ -13,6 +13,7 @@ import org.matrix.chromext.hook.BaseHook
 import org.matrix.chromext.hook.ContextMenuHook
 import org.matrix.chromext.hook.FloatingEntryHook
 import org.matrix.chromext.hook.ChromeFloatingEntry
+import org.matrix.chromext.hook.ChromeNativeSettings
 import org.matrix.chromext.hook.PageInfoHook
 import org.matrix.chromext.hook.PageMenuHook
 import org.matrix.chromext.hook.PreferenceHook
@@ -99,6 +100,8 @@ class MainHook : XposedModule() {
         }
         currentApplication()?.let { ChromeFloatingEntry.install(it) }
       }.onFailure { Log.ex(it, "[CX-FLOAT] Chrome lifecycle setup failed") }
+      runCatching { ChromeNativeSettings.install(lpparam.classLoader) }
+          .onFailure { Log.ex(it, "[CX-SETTINGS] Native entry unavailable") }
     }
     val chromium = runCatching {
       lpparam.classLoader.loadClass("org.chromium.ui.base.WindowAndroid")
@@ -127,7 +130,7 @@ class MainHook : XposedModule() {
           // The settings screen and the browser menu are independent features, kept in separate
           // runCatching blocks so a browser that cannot host our preferences still gets its menu
           // entries.
-          if (!Chrome.isVivaldi) {
+          if (!Chrome.isVivaldi && !ChromeFloatingEntry.supports(lpparam.packageName)) {
             runCatching { initHooks(PreferenceHook) }
                 .onFailure { Log.ex(it) }
           }

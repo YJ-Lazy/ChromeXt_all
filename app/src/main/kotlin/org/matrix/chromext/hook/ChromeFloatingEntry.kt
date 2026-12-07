@@ -38,6 +38,7 @@ object ChromeFloatingEntry : Application.ActivityLifecycleCallbacks {
     installed = true
     Log.i("[CX-FLOAT] Chrome lifecycle registered")
   }
+  internal fun foregroundActivity(): Activity? = active?.get()?.takeIf { !it.isFinishing && !it.isDestroyed && it.hasWindowFocus() }
   private fun eligible(a: Activity): Boolean =
       generateSequence<Class<*>>(a.javaClass) { it.superclass }
           .any { it.name == "org.chromium.chrome.browser.ChromeTabbedActivity" }
@@ -70,6 +71,7 @@ object ChromeFloatingEntry : Application.ActivityLifecycleCallbacks {
     active = WeakReference(a)
     generation++
     schedule(a)
+    a.window.decorView.postDelayed({ ChromeNativeSettings.applyGestureExclusion() }, 250L)
   }
   override fun onActivityPaused(a: Activity) {
     if (active?.get() === a) {
@@ -104,7 +106,7 @@ object ChromeFloatingEntry : Application.ActivityLifecycleCallbacks {
     menu.menu.add(0, 2, 1, "安装当前脚本")
     menu.menu.add(0, 3, 2, "开发者控制台")
     menu.menu.add(0, 4, 3, "重置悬浮窗位置")
-    menu.menu.add(0, 5, 4, "悬浮窗使用说明")
+    menu.menu.add(0, 5, 4, "ChromeXt 设置")
     menu.setOnMenuItemClickListener { item ->
       runCatching {
         when (item.itemId) {
@@ -130,9 +132,7 @@ object ChromeFloatingEntry : Application.ActivityLifecycleCallbacks {
             }
           }
           4 -> resetPosition(a)
-          5 -> android.app.AlertDialog.Builder(a).setTitle("ChromeXt 悬浮窗")
-              .setMessage("短按打开菜单，长按拖动。位置自动保存。\n可在 Chrome 设置 → 开发者选项中关闭悬浮窗或恢复默认位置。")
-              .setPositiveButton("确定", null).show()
+          5 -> ChromeNativeSettings.show(a)
         }
       }.onFailure { Log.ex(it, "[CX-FLOAT] Menu action failed"); Log.toast(a, "操作失败，请尝试原生菜单") }
       true
