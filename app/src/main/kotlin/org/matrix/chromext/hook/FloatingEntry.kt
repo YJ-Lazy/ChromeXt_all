@@ -12,11 +12,14 @@ import android.view.ViewTreeObserver
 import android.view.View
 import android.widget.PopupMenu
 import android.widget.PopupWindow
+import android.widget.ImageView
 import android.widget.TextView
 import java.util.WeakHashMap
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import org.matrix.chromext.Chrome
+import org.matrix.chromext.R
+import org.matrix.chromext.Resource
 import org.matrix.chromext.utils.findMethod
 import org.matrix.chromext.utils.hookAfter
 import org.matrix.chromext.utils.invokeMethod
@@ -52,18 +55,37 @@ object FloatingEntryHook : BaseHook() {
     if (!webView.isAttachedToWindow || entries.containsKey(webView)) return
     val context = webView.context
     Log.d("CX floating entry: attaching to ${webView.javaClass.name}")
-    val button = TextView(context).apply {
-      text = "CX"
-      textSize = 13f
-      setTextColor(Color.WHITE)
-      gravity = Gravity.CENTER
-      contentDescription = "ChromeXt 菜单，长按拖动"
-      elevation = dp(webView, 8).toFloat()
-      background = GradientDrawable().apply {
-        shape = GradientDrawable.OVAL
-        setColor(Color.rgb(94, 70, 190))
-        setStroke(dp(webView, 1), Color.WHITE)
+    // Resolve the module's launcher icon from its own APK, never the host browser's resources.
+    val icon = runCatching {
+      Resource.moduleResources(context).getDrawable(R.mipmap.ic_launcher, null)
+    }.recoverCatching {
+      context.createPackageContext("org.matrix.chromext", 0).resources
+          .getDrawable(R.mipmap.ic_launcher, null)
+    }.getOrElse {
+      Log.ex(it, "[CX-FLOAT] Launcher icon unavailable; using text fallback")
+      null
+    }
+    val button: View = if (icon != null) {
+      ImageView(context).apply {
+        setImageDrawable(icon.mutate())
+        scaleType = ImageView.ScaleType.FIT_CENTER
       }
+    } else {
+      TextView(context).apply {
+        text = "CX"
+        textSize = 13f
+        setTextColor(Color.WHITE)
+        gravity = Gravity.CENTER
+        background = GradientDrawable().apply {
+          shape = GradientDrawable.OVAL
+          setColor(Color.rgb(94, 70, 190))
+          setStroke(dp(webView, 1), Color.WHITE)
+        }
+      }
+    }
+    button.apply {
+      contentDescription = "ScriptHub 菜单，长按拖动"
+      elevation = dp(webView, 8).toFloat()
       setOnClickListener { if (onClick != null) onClick(this) else showMenu(this, webView) }
     }
     val size = dp(webView, 46)
@@ -88,7 +110,7 @@ object FloatingEntryHook : BaseHook() {
   /** Coordinates are stored as fractions of the available window, not physical screen pixels. */
   private class FloatingPosition(
       private val webView: View,
-      private val button: TextView,
+      private val button: View,
       private val popup: PopupWindow,
       private val size: Int,
   ) {
