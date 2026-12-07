@@ -1,13 +1,21 @@
 package org.matrix.chromext.hook
 
+import android.content.Context
 import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
+import android.view.ViewConfiguration
+import android.view.ViewTreeObserver
 import android.view.View
 import android.widget.PopupMenu
 import android.widget.PopupWindow
 import android.widget.TextView
 import java.util.WeakHashMap
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import org.matrix.chromext.Chrome
 import org.matrix.chromext.utils.findMethod
 import org.matrix.chromext.utils.hookAfter
@@ -49,7 +57,7 @@ object FloatingEntryHook : BaseHook() {
       textSize = 13f
       setTextColor(Color.WHITE)
       gravity = Gravity.CENTER
-      contentDescription = "ChromeXt menu"
+      contentDescription = "ChromeXt 菜单，长按拖动"
       elevation = dp(webView, 8).toFloat()
       background = GradientDrawable().apply {
         shape = GradientDrawable.OVAL
@@ -66,12 +74,199 @@ object FloatingEntryHook : BaseHook() {
       setBackgroundDrawable(GradientDrawable().apply { setColor(Color.TRANSPARENT) })
       elevation = dp(webView, 8).toFloat()
     }
+    val position = FloatingPosition(webView, button, popup, size)
     try {
-      popup.showAtLocation(webView, Gravity.RIGHT or Gravity.CENTER_VERTICAL, dp(webView, 10), 0)
+      position.show()
       entries[webView] = popup
     } catch (error: Throwable) {
+      position.dispose()
       popup.dismiss()
-      org.matrix.chromext.utils.Log.ex(error, "Unable to show Quark ChromeXt floating entry")
+      Log.ex(error, "Unable to show Quark ChromeXt floating entry")
+    }
+  }
+
+  /** Coordinates are stored as fractions of the available window, not physical screen pixels. */
+  private class FloatingPosition(
+      private val webView: View,
+      private val button: TextView,
+      private val popup: PopupWindow,
+      private val size: Int,
+  ) {
+    private val root = webView.rootView
+    private val prefs = webView.context.applicationContext.getSharedPreferences(
+        "chromext_floating_position", Context.MODE_PRIVATE)
+    private val margin = dp(webView, 10)
+    private val slop = ViewConfiguration.get(webView.context).scaledTouchSlop
+    private val location = IntArray(2)
+    private var fractionX = prefs.getFloat("x", 1f).takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 1f
+    private var fractionY = prefs.getFloat("y", 0.5f).takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0.5f
+    private var bounds = Rect()
+    private var requestedX = 0
+    private var requestedY = 0
+    private var originX = 0
+    private var originY = 0
+    private var downX = 0f
+    private var downY = 0f
+    private var startX = 0
+    private var startY = 0
+    private var tracking = false
+    private var dragging = false
+    private var disposed = false
+    private var observer: ViewTreeObserver? = null
+    private val longPress = Runnable {
+      if (tracking && popup.isShowing && !disposed) {
+        dragging = true
+        button.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        button.alpha = 0.82f
+        button.isPressed = false
+      }
+    }
+    private val layoutListener = ViewTreeObserver.OnGlobalLayoutListener {
+      if (!disposed && popup.isShowing) {
+        val next = availableBounds()
+        if (!next.isEmpty && next != bounds) {
+          if (tracking) finishGesture(false)
+          bounds = next
+          calibrate()
+          restore()
+        }
+      }
+    }
+
+    // Return a rectangle of allowed top-left positions in screen coordinates.
+    private fun availableBounds(): Rect {
+      val visible = Rect()
+      root.getWindowVisibleDisplayFrame(visible)
+      root.getLocationOnScreen(location)
+      val frame = Rect(location[0], location[1], location[0] + root.width,
+          location[1] + root.height)
+      if (!frame.intersect(visible)) return Rect()
+      val mx = margin.coerceAtMost((frame.width() - size).coerceAtLeast(0) / 2)
+      val my = margin.coerceAtMost((frame.height() - size).coerceAtLeast(0) / 2)
+      val left = frame.left + mx
+      val top = frame.top + my
+      // Rect uses exclusive right/bottom; +1 allows a single legal position.
+      return Rect(left, top, maxOf(left, frame.right - size - mx) + 1,
+          maxOf(top, frame.bottom - size - my) + 1)
+    }
+
+    private fun targetX(): Int = bounds.left + ((bounds.width() - 1) * fractionX).roundToInt()
+    private fun targetY(): Int = bounds.top + ((bounds.height() - 1) * fractionY).roundToInt()
+
+    fun show() {
+      bounds = availableBounds()
+      if (bounds.isEmpty) {
+        root.getLocationOnScreen(location)
+        bounds = Rect(location[0], location[1], location[0] + 1, location[1] + 1)
+      }
+      root.getLocationOnScreen(location)
+      originX = location[0]
+      originY = location[1]
+      requestedX = targetX() - originX
+      requestedY = targetY() - originY
+      popup.setOnDismissListener {
+        dispose()
+        if (entries[webView] === popup) entries.remove(webView)
+      }
+      button.setOnTouchListener { _, event -> handleTouch(event) }
+      popup.showAtLocation(root, Gravity.TOP or Gravity.LEFT, requestedX, requestedY)
+      observer = root.viewTreeObserver.also { it.addOnGlobalLayoutListener(layoutListener) }
+      // Popup window insets can differ from the host root. Calibrate against the actual
+      // displayed button before restoring coordinates, including status/navigation bars.
+      button.post {
+        if (!disposed && popup.isShowing && !tracking) {
+          calibrate()
+          val next = availableBounds()
+          if (!next.isEmpty) bounds = next
+          restore()
+        }
+      }
+    }
+
+    private fun calibrate() {
+      if (!button.isLaidOut || !button.isAttachedToWindow) return
+      button.getLocationOnScreen(location)
+      originX = location[0] - requestedX
+      originY = location[1] - requestedY
+    }
+
+    private fun place(x: Int, y: Int) {
+      if (bounds.isEmpty || !popup.isShowing || disposed) return
+      val nextX = x.coerceIn(bounds.left, bounds.right - 1) - originX
+      val nextY = y.coerceIn(bounds.top, bounds.bottom - 1) - originY
+      if (nextX == requestedX && nextY == requestedY) return
+      popup.update(nextX, nextY, -1, -1)
+      requestedX = nextX
+      requestedY = nextY
+    }
+
+    private fun restore() {
+      if (!bounds.isEmpty) place(targetX(), targetY())
+    }
+
+    private fun move(event: MotionEvent) {
+      val x = (startX + event.rawX - downX).roundToInt().coerceIn(bounds.left, bounds.right - 1)
+      val y = (startY + event.rawY - downY).roundToInt().coerceIn(bounds.top, bounds.bottom - 1)
+      if (bounds.width() > 1) fractionX = (x - bounds.left).toFloat() / (bounds.width() - 1)
+      if (bounds.height() > 1) fractionY = (y - bounds.top).toFloat() / (bounds.height() - 1)
+      place(x, y)
+    }
+
+    private fun finishGesture(save: Boolean) {
+      button.removeCallbacks(longPress)
+      if (dragging && save) {
+        prefs.edit().putFloat("x", fractionX).putFloat("y", fractionY).apply()
+      }
+      tracking = false
+      dragging = false
+      button.isPressed = false
+      button.alpha = 1f
+    }
+
+    private fun handleTouch(event: MotionEvent): Boolean {
+      when (event.actionMasked) {
+        MotionEvent.ACTION_DOWN -> {
+          finishGesture(false)
+          val next = availableBounds()
+          if (!next.isEmpty) bounds = next
+          calibrate()
+          button.getLocationOnScreen(location)
+          startX = location[0]
+          startY = location[1]
+          downX = event.rawX
+          downY = event.rawY
+          tracking = true
+          button.isPressed = true
+          button.postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
+        }
+        MotionEvent.ACTION_MOVE -> {
+          if (tracking && dragging) {
+            if (!bounds.isEmpty) move(event)
+          } else if (tracking &&
+              (abs(event.rawX - downX) > slop || abs(event.rawY - downY) > slop)) {
+            // Moving before a long press cancels the gesture instead of opening the menu.
+            finishGesture(false)
+          }
+        }
+        MotionEvent.ACTION_UP -> {
+          val click = tracking && !dragging &&
+              abs(event.rawX - downX) <= slop && abs(event.rawY - downY) <= slop
+          if (tracking && dragging && !bounds.isEmpty) move(event)
+          finishGesture(true)
+          if (click) button.performClick()
+        }
+        MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> finishGesture(true)
+      }
+      return true
+    }
+
+    fun dispose() {
+      if (disposed) return
+      disposed = true
+      finishGesture(true)
+      button.setOnTouchListener(null)
+      observer?.takeIf { it.isAlive }?.removeOnGlobalLayoutListener(layoutListener)
+      observer = null
     }
   }
 
