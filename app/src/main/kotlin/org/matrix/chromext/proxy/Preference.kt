@@ -10,6 +10,7 @@ import java.io.File
 import java.io.FileReader
 import org.json.JSONObject
 import org.matrix.chromext.Chrome
+import org.matrix.chromext.hook.ChromeFloatingEntry
 import org.matrix.chromext.Listener
 import org.matrix.chromext.script.Local
 import org.matrix.chromext.script.ScriptDbManager
@@ -95,18 +96,28 @@ object PreferenceProxy {
     if (Local.eruda_version != null) {
       summary = "Current version: v" + Local.eruda_version
     }
-    setSummary.invoke(preferences["eruda"], summary)
+    preferences["eruda"]?.let { setSummary.invoke(it, summary) }
 
-    setChecked.invoke(
-        preferences["gesture_mod"],
+    preferences["gesture_mod"]?.let { pref -> setChecked.invoke(
+        pref,
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
             sharedPref.getBoolean("gesture_mod", true),
-    )
-    setChecked.invoke(preferences["keep_storage"], ScriptDbManager.keepStorage)
+    ) }
+    preferences["keep_storage"]?.let { setChecked.invoke(it, ScriptDbManager.keepStorage) }
+    preferences["floating_enabled"]?.let { setChecked.invoke(it, ChromeFloatingEntry.enabled(ctx)) }
 
     var reset_confirming = 1
     val listeners =
         mapOf(
+            "floating_enabled" to fun(obj: Any) {
+              val enabled = !ChromeFloatingEntry.enabled(ctx)
+              ChromeFloatingEntry.setEnabled(ctx, enabled)
+              setChecked.invoke(obj, enabled)
+            },
+            "floating_reset" to fun(_: Any) {
+              ChromeFloatingEntry.resetPosition(ctx)
+              Log.toast(ctx, "悬浮窗位置已重置")
+            },
             "bookmark" to
                 fun(_: Any) {
                   val bookmark = File(ctx.filesDir, "../app_chrome/Default/Bookmarks")

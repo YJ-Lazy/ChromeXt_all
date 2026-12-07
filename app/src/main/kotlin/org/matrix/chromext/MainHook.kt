@@ -12,6 +12,7 @@ import org.matrix.chromext.utils.ModernHookRuntime
 import org.matrix.chromext.hook.BaseHook
 import org.matrix.chromext.hook.ContextMenuHook
 import org.matrix.chromext.hook.FloatingEntryHook
+import org.matrix.chromext.hook.ChromeFloatingEntry
 import org.matrix.chromext.hook.PageInfoHook
 import org.matrix.chromext.hook.PageMenuHook
 import org.matrix.chromext.hook.PreferenceHook
@@ -91,6 +92,14 @@ class MainHook : XposedModule() {
       currentApplication()?.let { LogRecorder.initialize(it) }
     }.onFailure { Log.ex(it, "Diagnostic initialization failed") }
     Log.i("[CX-ADAPTER] package=${lpparam.packageName}; process=${processName}; sdk=${android.os.Build.VERSION.SDK_INT}")
+    if (ChromeFloatingEntry.supports(lpparam.packageName) && processName == lpparam.packageName) {
+      runCatching {
+        Application::class.java.getDeclaredMethod("attach", Context::class.java).hookAfter {
+          ChromeFloatingEntry.install(it.thisObject as Application)
+        }
+        currentApplication()?.let { ChromeFloatingEntry.install(it) }
+      }.onFailure { Log.ex(it, "[CX-FLOAT] Chrome lifecycle setup failed") }
+    }
     val chromium = runCatching {
       lpparam.classLoader.loadClass("org.chromium.ui.base.WindowAndroid")
     }.getOrNull()

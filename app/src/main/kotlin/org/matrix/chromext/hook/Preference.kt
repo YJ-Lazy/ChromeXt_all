@@ -32,7 +32,8 @@ object PreferenceHook : BaseHook() {
         .hookMethod {
           before {
             if (it.thisObject::class.java == proxy.developerSettings) {
-              it.args[0] = R.xml.developer_preferences
+              it.args[0] = if (ChromeFloatingEntry.supports(Chrome.getContext().packageName))
+                  R.xml.chrome_developer_preferences else R.xml.developer_preferences
             }
           }
 
@@ -40,8 +41,10 @@ object PreferenceHook : BaseHook() {
             if (it.thisObject::class.java == proxy.developerSettings) {
               val refThis = it
               val preferences = mutableMapOf<String, Any>()
-              arrayOf("eruda", "gesture_mod", "keep_storage", "bookmark", "reset", "exit").forEach {
-                preferences[it] = proxy.findPreference.invoke(refThis.thisObject, it)!!
+              arrayOf("eruda", "gesture_mod", "keep_storage", "bookmark", "reset", "exit",
+                  "floating_enabled", "floating_reset").forEach { key ->
+                runCatching { proxy.findPreference.invoke(refThis.thisObject, key) }
+                    .getOrNull()?.let { preferences[key] = it }
               }
               proxy.setClickListener(preferences.toMap())
             }

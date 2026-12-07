@@ -44,14 +44,14 @@ object FloatingEntryHook : BaseHook() {
   private fun dp(view: View, value: Int): Int =
       (value * view.resources.displayMetrics.density + 0.5f).toInt()
 
-  private fun dismiss(view: Any) {
+  internal fun dismiss(view: Any) {
     entries.remove(view)?.dismiss()
   }
 
-  private fun showEntry(webView: View) {
+  internal fun showEntry(webView: View, onClick: ((View) -> Unit)? = null) {
     if (!webView.isAttachedToWindow || entries.containsKey(webView)) return
     val context = webView.context
-    Log.d("Quark floating entry: attaching to ${webView.javaClass.name}")
+    Log.d("CX floating entry: attaching to ${webView.javaClass.name}")
     val button = TextView(context).apply {
       text = "CX"
       textSize = 13f
@@ -64,7 +64,7 @@ object FloatingEntryHook : BaseHook() {
         setColor(Color.rgb(94, 70, 190))
         setStroke(dp(webView, 1), Color.WHITE)
       }
-      setOnClickListener { showMenu(this, webView) }
+      setOnClickListener { if (onClick != null) onClick(this) else showMenu(this, webView) }
     }
     val size = dp(webView, 46)
     val popup = PopupWindow(button, size, size, false).apply {
@@ -81,7 +81,7 @@ object FloatingEntryHook : BaseHook() {
     } catch (error: Throwable) {
       position.dispose()
       popup.dismiss()
-      Log.ex(error, "Unable to show Quark ChromeXt floating entry")
+      Log.ex(error, "Unable to show ChromeXt floating entry")
     }
   }
 

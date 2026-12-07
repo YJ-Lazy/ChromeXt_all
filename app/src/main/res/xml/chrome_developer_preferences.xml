@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android" android:orderingFromXml="true">
+    <PreferenceCategory android:title="ChromeXt · 悬浮窗">
+        <org.chromium.components.browser_ui.settings.ChromeSwitchPreference android:key="floating_enabled" android:title="显示悬浮窗" android:summary="短按菜单，长按拖动" android:defaultValue="true" android:persistent="false" />
+        <Preference android:key="floating_reset" android:title="恢复默认位置" android:summary="将 CX 按钮移回右侧中部" />
+    </PreferenceCategory>
+    <PreferenceCategory android:title="脚本与开发工具">
+        <Preference android:key="eruda" android:title="更新 Eruda 控制台" />
+        <org.chromium.components.browser_ui.settings.ChromeSwitchPreference android:key="keep_storage" android:title="保留脚本存储" android:summary="更新或重新安装脚本时保留数据" android:persistent="false" />
+        <org.chromium.components.browser_ui.settings.ChromeSwitchPreference android:key="gesture_mod" android:title="浏览器手势导航" android:summary="调节右侧系统手势冲突" android:persistent="false" />
+        <Preference android:key="tracing" android:title="Tracing（原生跟踪）" android:fragment="org.chromium.chrome.browser.tracing.settings.TracingSettings" />
+    </PreferenceCategory>
+    <PreferenceCategory android:title="数据与维护">
+        <Preference android:key="bookmark" android:title="导出书签" android:summary="HTML 格式，保存至 Download 目录" />
+        <Preference android:key="reset" android:title="重置 ChromeXt 数据" android:summary="连续点击三次确认；清除脚本及扩展数据" />
+        <Preference android:key="exit" android:title="关闭开发者选项" android:summary="隐藏此设置页面，需要重启浏览器" />
+    </PreferenceCategory>
+</PreferenceScreen>
