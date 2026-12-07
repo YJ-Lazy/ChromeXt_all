@@ -117,6 +117,11 @@ object PageMenuHook : BaseHook() {
         return true
       }
       when (id) {
+        R.id.cx_native_settings_id -> {
+          val activity = ctx as? android.app.Activity ?: return false
+          ChromeNativeSettings.show(activity)
+          return true
+        }
         R.id.extension_id -> {
           Listener.on("extension")
         }
@@ -361,6 +366,9 @@ object PageMenuHook : BaseHook() {
             items.add(position + 1, newMenuItem)
           }
           for (i in 0..3) items.removeLast()
+          if (ChromeFloatingEntry.supports(ctx.packageName)) {
+            menu.add(0, R.id.cx_native_settings_id, 0, "ChromeXt 设置")
+          }
         }
 
     // Inflate for MVC UI model
@@ -564,6 +572,7 @@ object PageMenuHook : BaseHook() {
             }
             val resources = runCatching { Resource.moduleResources(ctx) }.getOrNull()
             val title = runCatching { resources?.getString(titleId) }.getOrNull() ?: when (titleId) {
+              R.string.cx_native_settings_title -> "ChromeXt 设置"
               R.string.main_menu_extension -> "Extensions"
               R.string.main_menu_install_script -> "Install UserScript"
               R.string.main_menu_developer_tools -> "Developer tools"
@@ -644,7 +653,10 @@ object PageMenuHook : BaseHook() {
               }
 
           val menusToAdd = mutableListOf<Any>()
-          entries.forEach { (id, titleId, iconResId) ->
+          val allEntries = if (ChromeFloatingEntry.supports(ctx.packageName))
+              entries + Triple(R.id.cx_native_settings_id, R.string.cx_native_settings_title, R.drawable.ic_devtools)
+              else entries
+          allEntries.forEach { (id, titleId, iconResId) ->
             val menuModel = standardMenuItem(id, titleId, iconResId)
             if (menuModel == null) {
               Log.e("Cannot build a standard app menu item for the ChromeXt entries")

@@ -129,7 +129,11 @@ Windows 使用 `gradlew.bat`。构建及产物以 [GitHub Actions](https://githu
 
 ### Google Chrome 悬浮窗及设置
 
-Stable / Beta / Dev / Canary 的主浏览器 Activity 默认显示 CX 浮窗，长按拖动、短按菜单；离开浏览器页面时关闭。Chrome 设置 → 开发者选项保留原生页面，右下角 ChromeXt 设置按钮打开独立原生对话框；CX 悬浮菜单也提供相同设置。扩展对话框可启用/关闭悬浮窗、重置位置，管理脚本存储、手势、控制台及书签；原生跟踪和关闭开发者选项仍由 Chrome 管理。若未显示开发者选项，可尝试在关于 Chrome 中连续点击版本号。原生菜单保留；当前标签无法可靠识别时，不执行页面脚本，请使用原生菜单。
+Stable / Beta / Dev / Canary 的主浏览器 Activity 默认显示 CX 浮窗，长按拖动、短按菜单；离开浏览器页面时关闭。Chrome 设置 → 开发者选项保留原生页面，不注入任何扩展控件；CX 悬浮菜单和支持的 Chrome 三点菜单提供独立 ChromeXt 设置。扩展对话框可启用/关闭悬浮窗、重置位置，管理脚本存储、控制台及书签；原生跟踪和关闭开发者选项仍由 Chrome 管理。若未显示开发者选项，可尝试在关于 Chrome 中连续点击版本号。原生菜单保留；当前标签无法可靠识别时，不执行页面脚本，请使用原生菜单。
 
 
 夸克与 Google Chrome 共用的悬浮入口采用 ScriptHub APP 自身的启动器图标；资源读取失败时回退到 CX 文字按钮，原有长按拖动与位置记忆保持不变。
+
+
+### Chrome 开发者选项闪回修复
+不再 Hook Google Chrome 的 DeveloperSettings Fragment 生命周期或 WindowInsets；暂时停用扩展手势覆盖以隔离冲突。扩展设置由悬浮菜单或支持的 Chrome 三点菜单进入，保留 APP 悬浮图标、拖动和位置记忆。无需清除浏览器数据。

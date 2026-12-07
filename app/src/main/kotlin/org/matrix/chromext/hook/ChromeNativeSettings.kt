@@ -3,110 +3,25 @@ package org.matrix.chromext.hook
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
-import android.content.Intent
-import android.graphics.Insets
-import android.graphics.Rect
 import android.os.Build
-import android.view.Gravity
-import android.view.View
-import android.view.WindowInsets
 import android.widget.Button
 import android.widget.LinearLayout
-import android.widget.PopupWindow
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
-import java.lang.ref.WeakReference
 import java.io.File
-import java.util.WeakHashMap
 import org.matrix.chromext.Listener
 import org.matrix.chromext.script.Local
 import org.matrix.chromext.script.ScriptDbManager
 import org.matrix.chromext.utils.Log
-import org.matrix.chromext.utils.findMethodOrNull
-import org.matrix.chromext.utils.hookAfter
-import org.matrix.chromext.utils.hookBefore
 
 /** Preserve Chromium's developer fragment and use only Android framework widgets for our UI. */
 object ChromeNativeSettings {
-  private val entries = WeakHashMap<Any, PopupWindow>()
-  private val pending = WeakHashMap<Any, Runnable>()
-  private val tokens = WeakHashMap<Any, Any>()
-  private var gestureInstalled = false
   private fun dp(ctx: Context, n: Int) = (ctx.resources.displayMetrics.density * n + 0.5f).toInt()
   private fun prefs(ctx: Context) = ctx.getSharedPreferences("ChromeXt", Context.MODE_PRIVATE)
 
-  fun install(loader: ClassLoader) {
-    // These hooks are independent: a missing fragment or a changed internal method cannot prevent
-    // Chrome's own developer page from opening.
-    runCatching { installGestures() }.onFailure { Log.ex(it, "[CX-SETTINGS] Gesture hook unavailable") }
-    val type = loader.loadClass("org.chromium.chrome.browser.tracing.settings.DeveloperSettings")
-    val resume = findMethodOrNull(type, true) { name == "onResume" && parameterCount == 0 }
-        ?: return
-    val pause = findMethodOrNull(type, true) { name == "onPause" && parameterCount == 0 }
-        ?: return
-    val destroy = findMethodOrNull(type, true) { name == "onDestroyView" && parameterCount == 0 }
-    val getView = findMethodOrNull(type, true) {
-      name == "getView" && parameterCount == 0 && View::class.java.isAssignableFrom(returnType)
-    } ?: return
-    pause.hookBefore { if (type.isInstance(it.thisObject)) dismiss(it.thisObject) }
-    destroy?.hookBefore { if (type.isInstance(it.thisObject)) dismiss(it.thisObject) }
-    resume.hookAfter { param ->
-      if (param.throwable != null || !type.isInstance(param.thisObject)) return@hookAfter
-      val fragment = param.thisObject
-      runCatching {
-        val view = getView.invoke(fragment) as? View ?: return@runCatching
-        dismiss(fragment)
-        val token = Any()
-        val task = Runnable {
-          if (tokens[fragment] !== token) return@Runnable
-          tokens.remove(fragment)
-          pending.remove(fragment)
-          if (view.isAttachedToWindow && view.isShown) {
-            runCatching { attach(fragment, view) }
-                .onFailure { Log.ex(it, "[CX-SETTINGS] Native button unavailable") }
-          }
-        }
-        tokens[fragment] = token
-        pending[fragment] = task
-        view.post(task)
-      }.onFailure { Log.ex(it, "[CX-SETTINGS] Developer entry unavailable") }
-    }
-    Log.i("[CX-SETTINGS] Native developer entry installed; original resource retained")
-  }
-  private fun dismiss(fragment: Any) {
-    // Removing the pending token also prevents a posted task from attaching after pause.
-    tokens.remove(fragment)
-    pending.remove(fragment)
-    entries.remove(fragment)?.dismiss()
-  }
-  private fun attach(fragment: Any, view: View) {
-    val context = view.context
-    val activity = activityOf(context) ?: return
-    if (activity.isFinishing || activity.isDestroyed || entries.containsKey(fragment)) return
-    val button = Button(context).apply {
-      text = "ChromeXt 设置"
-      contentDescription = "打开 ChromeXt 扩展设置"
-      isAllCaps = false
-      setOnClickListener { show(activity) }
-    }
-    val popup = PopupWindow(button, dp(context, 152), dp(context, 52), false).apply {
-      isTouchable = true
-      elevation = dp(context, 6).toFloat()
-    }
-    popup.setOnDismissListener { if (entries[fragment] === popup) entries.remove(fragment) }
-    popup.showAtLocation(view, Gravity.BOTTOM or Gravity.RIGHT, dp(context, 16), dp(context, 24))
-    entries[fragment] = popup
-  }
-  private fun activityOf(context: Context): Activity? {
-    var ctx = context
-    while (ctx is android.content.ContextWrapper) {
-      if (ctx is Activity) return ctx
-      val next = ctx.baseContext
-      if (next === ctx) return null
-      ctx = next
-    }
-    return ctx as? Activity
+  fun install() {
+    Log.i("[CX-SETTINGS] Chrome developer options left untouched")
   }
 
   fun show(a: Activity) {
@@ -151,12 +66,6 @@ object ChromeNativeSettings {
         prefs(a).edit().putBoolean("keep_storage", it).apply()
         ScriptDbManager.keepStorage = it
       }
-      if (Build.VERSION.SDK_INT >= 29 && gestureInstalled) {
-        toggle("浏览器手势导航", prefs(a).getBoolean("gesture_mod", true)) {
-          prefs(a).edit().putBoolean("gesture_mod", it).apply()
-          applyGestureExclusion()
-        }
-      }
       action("更新 Eruda 控制台") { Listener.on("updateEruda") }
       section("数据与维护")
       action("导出书签") { exportBookmarks(a) }
@@ -181,41 +90,8 @@ object ChromeNativeSettings {
     }.onFailure { Log.ex(it, "[CX-SETTINGS] Dialog failed"); Log.toast(a, "扩展设置暂不可用") }
   }
 
-  // Limit legacy gesture overrides to a focused tabbed browser, never Chrome settings or dialogs.
-  private fun installGestures() {
-    if (Build.VERSION.SDK_INT < 29 || gestureInstalled) return
-    var count = 0
-    findMethodOrNull(WindowInsets::class.java) { name == "getSystemGestureInsets" && parameterCount == 0 }
-        ?.let { method ->
-          method.hookBefore {
-            val a = ChromeFloatingEntry.foregroundActivity() ?: return@hookBefore
-            if (prefs(a).getBoolean("gesture_mod", true)) it.result = Insets.of(0, 0, 0, 0)
-          }
-          count++
-        }
-    if (Build.VERSION.SDK_INT >= 30) {
-      findMethodOrNull(WindowInsets::class.java) {
-        name == "getInsets" && parameterTypes.contentEquals(arrayOf(Int::class.java))
-      }?.let { method ->
-        method.hookBefore {
-          val a = ChromeFloatingEntry.foregroundActivity() ?: return@hookBefore
-          if (it.args[0] == WindowInsets.Type.systemGestures() && prefs(a).getBoolean("gesture_mod", true))
-            it.result = Insets.of(0, 0, 0, 0)
-        }
-        count++
-      }
-    }
-    gestureInstalled = count > 0
-  }
-  internal fun applyGestureExclusion() {
-    if (Build.VERSION.SDK_INT < 29 || !gestureInstalled) return
-    val a = ChromeFloatingEntry.foregroundActivity() ?: return
-    val root = a.window.decorView
-    val height = dp(a, 100)
-    root.systemGestureExclusionRects = if (prefs(a).getBoolean("gesture_mod", true))
-        listOf(Rect(root.width / 2, (root.height / 2 - height).coerceAtLeast(0),
-            root.width, (root.height / 2 + height).coerceAtMost(root.height))) else emptyList()
-  }
+  // Retained for the existing activity callback; no gesture override during crash isolation.
+  internal fun applyGestureExclusion() = Unit
 
   private fun exportBookmarks(a: Activity) {
     val file = File(a.filesDir, "../app_chrome/Default/Bookmarks")

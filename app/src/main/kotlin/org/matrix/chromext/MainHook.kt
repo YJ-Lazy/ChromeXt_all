@@ -100,7 +100,7 @@ class MainHook : XposedModule() {
         }
         currentApplication()?.let { ChromeFloatingEntry.install(it) }
       }.onFailure { Log.ex(it, "[CX-FLOAT] Chrome lifecycle setup failed") }
-      runCatching { ChromeNativeSettings.install(lpparam.classLoader) }
+      runCatching { ChromeNativeSettings.install() }
           .onFailure { Log.ex(it, "[CX-SETTINGS] Native entry unavailable") }
     }
     val chromium = runCatching {
