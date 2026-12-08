@@ -33,6 +33,7 @@ class DiagnosticsProvider : ContentProvider() {
         )
         Bundle.EMPTY
       }
+      "web_detail" -> Bundle().apply { putBoolean("enabled", LogRecorder.webDetail(ctx)) }
       "is_enabled" -> Bundle().apply {
         putBoolean("enabled", LogRecorder.isEnabled(ctx))
       }
