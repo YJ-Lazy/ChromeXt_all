@@ -1,7 +1,6 @@
 package org.matrix.chromext.hook
 
 import android.app.AlertDialog
-import android.content.Intent
 import android.net.Uri
 import android.text.InputType
 import android.view.View
@@ -169,11 +168,11 @@ object WebUnlockExtension {
       if (currentUrl != null && parseHttp(currentUrl) != null) setText(currentUrl)
     }
     val dialog = AlertDialog.Builder(context)
-        .setTitle("WebUnlock · 网页访问工具")
-        .setMessage("网页访问诊断已接入 ScriptHub → 日志 → 网页拦截。可手动填写原网址并选择其他浏览器打开；保留原应用安全检测。")
+        .setTitle("WebUnlock · 独立网页访问")
+        .setMessage("填写要访问的原始 HTTP(S) 地址，使用系统 WebView 在夸克内部打开。不会修改原生 UC/U4 标签页的拦截结果；保留系统安全浏览和证书验证。")
         .setView(input)
         .setNegativeButton("取消", null)
-        .setPositiveButton("选择其他浏览器", null)
+        .setPositiveButton("在夸克内打开", null)
         .create()
     dialog.setOnShowListener {
       dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
@@ -181,16 +180,11 @@ object WebUnlockExtension {
         if (uri == null) {
           input.error = "请输入有效的 HTTP(S) 网址"
         } else {
-          runCatching {
-            val intent = Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)
-            context.startActivity(Intent.createChooser(intent, "选择浏览器")
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-          }.onSuccess {
-            Log.i("[WebUnlock] External browser chooser dispatched")
+          runCatching { WebUnlockViewer.show(context, uri.toString()) }.onSuccess {
             dialog.dismiss()
           }.onFailure {
-            Log.w("[WebUnlock] External browser chooser failed: ${it.javaClass.simpleName}")
-            Log.toast(context, "无法打开外部浏览器")
+            Log.w("[WebUnlock] In-app viewer unavailable: ${it.javaClass.simpleName}")
+            Log.toast(context, "无法打开独立网页窗口")
           }
         }
       }
