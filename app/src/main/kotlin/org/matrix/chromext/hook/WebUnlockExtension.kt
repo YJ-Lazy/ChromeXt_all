@@ -17,6 +17,7 @@ object WebUnlockExtension {
   private val counts = ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>()
 
   fun install(loader: ClassLoader) {
+    Log.i("[WebUnlock] Starting read-only navigation diagnostics")
     observe(loader, "com.ucpro.feature.urlsecurity.UrlScanManager", "i", "u", "p")
     observe(loader, "com.ucpro.feature.webwindow.nezha.plugin.f0", "f")
     observe(loader, "com.uc.webview.export.WebView", "loadUrl")
@@ -32,9 +33,11 @@ object WebUnlockExtension {
       return
     }
     runCatching {
-      type.declaredMethods.filter {
+      val methods = type.declaredMethods.filter {
         it.name in names && !Modifier.isAbstract(it.modifiers)
-      }.forEach { method ->
+      }
+      if (methods.isEmpty()) Log.w("[WebUnlock] No matching methods: $name")
+      methods.forEach { method ->
         if (!installed.add(method)) return@forEach
         val key = "$name#${method.name}"
         runCatching {
@@ -67,6 +70,7 @@ object WebUnlockExtension {
 
   fun showDialog(view: View, currentUrl: String?) {
     val context = view.context
+    Log.i("[WebUnlock] Navigation diagnostic dialog opened")
     val input = EditText(context).apply {
       hint = "https://example.org"
       inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
@@ -75,7 +79,7 @@ object WebUnlockExtension {
     }
     val dialog = AlertDialog.Builder(context)
         .setTitle("WebUnlock · 网页访问工具")
-        .setMessage("网页访问诊断已接入模块日志。可手动填写原网址并选择其他浏览器打开；保留原应用安全检测。")
+        .setMessage("网页访问诊断已接入 ScriptHub → 日志 → 网页拦截。可手动填写原网址并选择其他浏览器打开；保留原应用安全检测。")
         .setView(input)
         .setNegativeButton("取消", null)
         .setPositiveButton("选择其他浏览器", null)
@@ -90,8 +94,13 @@ object WebUnlockExtension {
             val intent = Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)
             context.startActivity(Intent.createChooser(intent, "选择浏览器")
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-          }.onSuccess { dialog.dismiss() }
-              .onFailure { Log.toast(context, "无法打开外部浏览器") }
+          }.onSuccess {
+            Log.i("[WebUnlock] External browser chooser dispatched")
+            dialog.dismiss()
+          }.onFailure {
+            Log.w("[WebUnlock] External browser chooser failed: ${it.javaClass.simpleName}")
+            Log.toast(context, "无法打开外部浏览器")
+          }
         }
       }
     }
