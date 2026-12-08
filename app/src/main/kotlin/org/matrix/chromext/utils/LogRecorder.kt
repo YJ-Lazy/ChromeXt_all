@@ -45,17 +45,20 @@ object LogRecorder {
       }.onFailure { android.util.Log.e("CXDiagnostics","Diagnostic IPC failed",it) }
     }
   }
-  private fun file(context: Context) = File(context.filesDir,"module-diagnostics.log")
+  private fun file(context: Context, webUnlock: Boolean = false) = File(context.filesDir, if (webUnlock) "webunlock-diagnostics.log" else "module-diagnostics.log")
   internal fun writeLocal(context: Context, level: String, message: String) {
     synchronized(lock) {
-      val f = file(context)
+      // Provider prefixes each message with its authenticated calling package.
+      val body = message.substringAfter("] ", message)
+      val webUnlock = body.startsWith("[WebUnlock] ") || message.startsWith("[WebUnlock] ")
+      val f = file(context, webUnlock)
       if (f.length() > 512 * 1024) f.writeText(f.readText().takeLast(200000))
       val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS",Locale.US).format(Date())
       f.appendText("$stamp [$level] ${message.take(8192)}\n")
     }
   }
-  fun read(context: Context? = null): String = synchronized(lock) {
-    if (context == null) "" else runCatching { file(context).takeIf { it.exists() }?.readText().orEmpty() }.getOrElse { "读取失败：$it" }
+  fun read(context: Context? = null, webUnlock: Boolean = false): String = synchronized(lock) {
+    if (context == null) "" else runCatching { file(context, webUnlock).takeIf { it.exists() }?.readText().orEmpty() }.getOrElse { "读取失败：$it" }
   }
   fun readRoot(context: Context): String {
     val local = read(context)
@@ -73,7 +76,7 @@ object LogRecorder {
       return local + "\nRoot 读取失败：${e.message}"
     } finally { output.delete() }
   }
-  fun clear(context: Context? = null): Boolean = synchronized(lock) {
-    if (context == null) false else runCatching { val f = file(context); !f.exists() || f.delete() }.getOrDefault(false)
+  fun clear(context: Context? = null, webUnlock: Boolean = false): Boolean = synchronized(lock) {
+    if (context == null) false else runCatching { val f = file(context, webUnlock); !f.exists() || f.delete() }.getOrDefault(false)
   }
 }
