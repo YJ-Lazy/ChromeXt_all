@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -14,6 +16,7 @@ import android.widget.PopupMenu
 import android.widget.PopupWindow
 import android.widget.ImageView
 import android.widget.TextView
+import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -30,7 +33,7 @@ import org.matrix.chromext.utils.shouldBypassSandbox
 /**
  * A browser-independent ChromeXt entry point for Quark.
  *
- * The entry is a small native floating button anchored to each UC/U4 WebView. It does not
+ * The Quark entry is a single native floating button for the active UC/U4 WebView. It does not
  * depend on Quark's text-selection toolbar or Chromium's WindowAndroid app-menu classes.
  */
 object FloatingEntryHook : BaseHook() {
@@ -44,6 +47,89 @@ object FloatingEntryHook : BaseHook() {
 
   private val entries = WeakHashMap<Any, PopupWindow>()
 
+  // Quark can keep several UC/U4 views attached at once (tabs and native pages).
+  // Keep one owner across the browser process, not one popup per attached WebView.
+  private val mainHandler = Handler(Looper.getMainLooper())
+  private val quarkCandidates = WeakHashMap<View, QuarkCandidate>()
+  private var quarkOwner: WeakReference<View>? = null
+  private var attachOrder = 0L
+  private var reconcilePending = false
+  private data class QuarkCandidate(
+      val order: Long,
+      val observer: ViewTreeObserver,
+      val layout: ViewTreeObserver.OnGlobalLayoutListener,
+      val focus: ViewTreeObserver.OnWindowFocusChangeListener,
+  )
+
+  private fun visibleQuarkView(view: View): Boolean =
+      view.isAttachedToWindow && view.isShown && view.windowVisibility == View.VISIBLE &&
+          view.width > 0 && view.height > 0 && view.getGlobalVisibleRect(Rect())
+
+  private fun scheduleQuarkReconcile() {
+    if (reconcilePending) return
+    reconcilePending = true
+    mainHandler.post {
+      reconcilePending = false
+      reconcileQuarkEntry()
+    }
+  }
+
+  private fun reconcileQuarkEntry() {
+    val previous = quarkOwner?.get()
+    val visible = quarkCandidates.entries.filter { visibleQuarkView(it.key) }
+    val focused = visible.filter { it.key.hasWindowFocus() }
+    // A temporary focus loss (e.g. our own menu) should not recreate the entry.
+    // Never choose a hidden/background window as a new owner.
+    val next = focused.maxWithOrNull(compareBy<Map.Entry<View, QuarkCandidate>>(
+        { it.key.hasFocus() }, { it.value.order }))?.key
+        ?: previous?.takeIf { visibleQuarkView(it) && quarkCandidates.containsKey(it) }
+    if (previous !== next) {
+      quarkOwner = null
+      previous?.let { dismiss(it) }
+    }
+    if (next == null) return
+    quarkOwner = WeakReference(next)
+    if (entries[next]?.isShowing == true) return
+    Chrome.updateTab(next)
+    showEntry(next) { anchor ->
+      // Resolve again at click time so a delayed layout/attach callback cannot
+      // send a menu action to a hidden or detached WebView.
+      val owner = quarkOwner?.get()
+      if (owner != null && owner === next && visibleQuarkView(owner)) {
+        Chrome.updateTab(owner)
+        showMenu(anchor, owner)
+      } else {
+        scheduleQuarkReconcile()
+      }
+    }
+  }
+
+  private fun trackQuarkView(view: View) {
+    if (!view.isAttachedToWindow || quarkCandidates.containsKey(view)) return
+    val observer = view.viewTreeObserver
+    if (!observer.isAlive) return
+    val layout = ViewTreeObserver.OnGlobalLayoutListener { scheduleQuarkReconcile() }
+    val focus = ViewTreeObserver.OnWindowFocusChangeListener { scheduleQuarkReconcile() }
+    observer.addOnGlobalLayoutListener(layout)
+    observer.addOnWindowFocusChangeListener(focus)
+    quarkCandidates[view] = QuarkCandidate(++attachOrder, observer, layout, focus)
+    scheduleQuarkReconcile()
+  }
+
+  private fun untrackQuarkView(view: View) {
+    quarkCandidates.remove(view)?.let { candidate ->
+      if (candidate.observer.isAlive) {
+        candidate.observer.removeOnGlobalLayoutListener(candidate.layout)
+        candidate.observer.removeOnWindowFocusChangeListener(candidate.focus)
+      }
+    }
+    if (quarkOwner?.get() === view) {
+      quarkOwner = null
+      dismiss(view)
+    }
+    scheduleQuarkReconcile()
+  }
+
   private fun dp(view: View, value: Int): Int =
       (value * view.resources.displayMetrics.density + 0.5f).toInt()
 
@@ -52,7 +138,8 @@ object FloatingEntryHook : BaseHook() {
   }
 
   internal fun showEntry(webView: View, onClick: ((View) -> Unit)? = null) {
-    if (!webView.isAttachedToWindow || entries.containsKey(webView)) return
+    if (!webView.isAttachedToWindow || entries[webView]?.isShowing == true) return
+    entries.remove(webView)?.dismiss()
     val context = webView.context
     Log.d("CX floating entry: attaching to ${webView.javaClass.name}")
     // Resolve the module's launcher icon from its own APK, never the host browser's resources.
@@ -361,11 +448,11 @@ object FloatingEntryHook : BaseHook() {
         .hookAfter {
           val webView = it.thisObject as View
           Chrome.updateTab(webView)
-          showEntry(webView)
+          trackQuarkView(webView)
         }
 
     findMethod(WebViewHook.WebView!!) { name == "onDetachedFromWindow" }
-        .hookAfter { dismiss(it.thisObject) }
+        .hookAfter { untrackQuarkView(it.thisObject as View) }
 
     isInit = true
   }
