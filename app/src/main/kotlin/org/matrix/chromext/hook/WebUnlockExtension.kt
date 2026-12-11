@@ -1,5 +1,6 @@
 package org.matrix.chromext.hook
 
+import android.content.Context
 import android.os.SystemClock
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
@@ -16,11 +17,21 @@ import org.matrix.chromext.utils.hookMethod
  * Only the local CMS rule list returned during UrlScanManager.u() is suppressed.
  */
 object WebUnlockExtension {
-  private data class ScanContext(val network: Boolean, val flag2: Boolean)
+  private const val PREFS_NAME = "ChromeXt"
+  private const val PREF_BYPASS = "quark_url_restriction_bypass"
 
   @Volatile private var ready = false
-  private val scanScope = ThreadLocal<ArrayDeque<ScanContext>>()
+  @Volatile private var bypassEnabled = true
   private val scanStartedAt = ThreadLocal<ArrayDeque<Long>>()
+
+  fun isEnabled(): Boolean = bypassEnabled
+
+  fun setEnabled(context: Context, enabled: Boolean) {
+    bypassEnabled = enabled
+    context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        .edit().putBoolean(PREF_BYPASS, enabled).apply()
+    Log.i("[WebUnlock] URL restriction bypass enabled=$enabled")
+  }
   private val observedCallbackClasses = ConcurrentHashMap.newKeySet<Class<*>>()
   private val observedCallbackMethods = ConcurrentHashMap.newKeySet<Method>()
 
@@ -102,8 +113,12 @@ object WebUnlockExtension {
   }
 
   @Synchronized
-  fun install(loader: ClassLoader) {
+  fun install(loader: ClassLoader, context: Context) {
     if (ready) return
+    bypassEnabled = runCatching {
+      context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+          .getBoolean(PREF_BYPASS, true)
+    }.getOrDefault(true)
     runCatching {
       // Signatures verified in Quark 10.15.0.1125 classes5.dex.
       val manager = Class.forName("com.ucpro.feature.urlsecurity.UrlScanManager", false, loader)
@@ -117,18 +132,15 @@ object WebUnlockExtension {
       scan.hookMethod {
         before { param ->
           val now = SystemClock.elapsedRealtime()
-          val stack = scanScope.get() ?: ArrayDeque<ScanContext>().also { scanScope.set(it) }
-          val context = ScanContext(
-              param.args.getOrNull(1) == true,
-              param.args.getOrNull(2) == true)
-          stack.addLast(context)
+          val network = param.args.getOrNull(1) == true
+          val flag2 = param.args.getOrNull(2) == true
           runCatching { observeCallback(param.args.getOrNull(3)) }
               .onFailure { Log.w("[WebUnlock] callback observation failed: ${it.javaClass.simpleName}") }
           val times = scanStartedAt.get() ?: ArrayDeque<Long>().also { scanStartedAt.set(it) }
           times.addLast(now)
           runCatching {
             Log.i("[WebUnlock] UrlScanManager#u start scheme=${schemeOf(param.args.firstOrNull())} " +
-                "network=${context.network} flag2=${context.flag2} " +
+                "network=$network flag2=$flag2 " +
                 "callback=${param.args.getOrNull(3)?.javaClass?.simpleName ?: "null"}")
           }
         }
@@ -136,9 +148,6 @@ object WebUnlockExtension {
           val times = scanStartedAt.get()
           val started = times?.removeLastOrNull()
           if (times?.isEmpty() == true) scanStartedAt.remove()
-          val stack = scanScope.get()
-          stack?.removeLastOrNull()
-          if (stack?.isEmpty() == true) scanScope.remove()
           runCatching {
             val elapsed = started?.let { (SystemClock.elapsedRealtime() - it).coerceAtLeast(0L) }
             val error = param.throwable?.javaClass?.simpleName ?: "none"
@@ -149,14 +158,13 @@ object WebUnlockExtension {
 
       cmsRules.hookMethod {
         after { param ->
-          val context = scanScope.get()?.lastOrNull()
-          if (context != null && param.throwable == null && param.result is List<*>) {
+          if (bypassEnabled && param.throwable == null && param.result is List<*>) {
             val count = (param.result as List<*>).size
-            // Replace only this method's returned value for the active scan; never mutate
-            // Quark's stored CMS rules or affect calls made outside URL scanning.
+            // Suppress the returned CMS rule list regardless of which thread requests it.
+            // The original rule store is untouched; disabling the switch restores the
+            // unmodified native result immediately.
             param.result = emptyList<Any>()
-            Log.i("[WebUnlock] CMS local rules bypassed count=$count " +
-                "network=${context.network} flag2=${context.flag2}")
+            Log.i("[WebUnlock] CMS local rules bypassed count=$count")
           }
         }
       }
@@ -193,7 +201,7 @@ object WebUnlockExtension {
         Log.w("[WebUnlock] UrlScanManager#p observer unavailable: ${it.javaClass.simpleName}")
       }
 
-      Log.i("[WebUnlock] global CMS URL-rule bypass installed; native network/TLS checks retained")
+      Log.i("[WebUnlock] URL policy hook installed; bypassEnabled=$bypassEnabled; native network/TLS checks retained")
     }.onFailure {
       ready = false
       Log.w("[WebUnlock] URL policy bypass unavailable: ${it.javaClass.simpleName}")

@@ -180,7 +180,7 @@ class MainHook : XposedModule() {
           if (initialized) return
           initialized = true
           if (processName == lpparam.packageName) {
-            runCatching { WebUnlockExtension.install(application.classLoader) }
+            runCatching { WebUnlockExtension.install(application.classLoader, application) }
                 .onFailure { Log.ex(it, "[WebUnlock] initialization failed") }
           }
           runCatching {
