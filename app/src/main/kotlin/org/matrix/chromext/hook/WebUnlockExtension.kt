@@ -54,7 +54,7 @@ object WebUnlockExtension {
       read.hookMethod {
         after { param ->
           val key = param.args.getOrNull(0) as? String
-          if (bypassEnabled && key in smartProtectPreferences) param.result = false
+          if (bypassEnabled && key != null && key in smartProtectPreferences) param.result = false
         }
       }
     }.onFailure {
