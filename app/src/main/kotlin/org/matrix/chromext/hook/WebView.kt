@@ -171,6 +171,20 @@ object WebViewHook : BaseHook() {
                   "http=$http action=${if (bypass) "bypass" else "native"}")
               if (bypass) param.result = false
             }
+          } else if (method.name == "shouldInterceptRequest" &&
+              !method.returnType.isPrimitive && method.returnType != Void.TYPE) {
+            // UC/U4 can replace an HTTP(S) resource with a synthetic WebResourceResponse.
+            // Returning null from shouldInterceptRequest restores normal WebView networking.
+            // Apply this to main-frame and subresource requests; the live switch restores the
+            // original Quark response unchanged when disabled.
+            method.hookAfter { param ->
+              val target = param.args.firstOrNull { isHttpNavigation(it) }
+              if (Chrome.packageName == "com.quark.browser" &&
+                  WebUnlockExtension.isEnabled() &&
+                  target != null && param.throwable == null && param.result != null) {
+                param.result = null
+              }
+            }
           } else {
             method.hookAfter { param ->
               val target = param.args.firstOrNull { isHttpNavigation(it) }
