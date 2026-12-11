@@ -1,29 +1,22 @@
 package org.matrix.chromext.hook
 
-import android.app.AlertDialog
-import android.net.Uri
 import android.os.SystemClock
-import android.text.InputType
-import android.view.View
-import android.widget.EditText
 import java.net.URI
 import java.util.Locale
 import org.matrix.chromext.utils.Log
 import org.matrix.chromext.utils.hookMethod
 
 /**
- * Explicit, short-lived exception to Quark's CMS URL policy for a single requested URL.
- * Only applies inside a network-enabled scan. Does not modify network scan responses,
- * warning dialogs, global risk switches, TLS validation or the UC navigation callbacks.
+ * Bypass Quark's local CMS URL rules for all URL-scan requests.
+ *
+ * The scan callback, network decision path, warning handling and TLS validation remain native.
+ * Only the local CMS rule list returned during UrlScanManager.u() is suppressed.
  */
 object WebUnlockExtension {
-  private data class Target(
-      val scheme: String, val host: String, val port: Int, val path: String, val query: String?)
-  private data class Retry(val target: Target, val expiresAt: Long)
+  private data class ScanContext(val network: Boolean, val flag2: Boolean)
 
-  @Volatile private var retry: Retry? = null
   @Volatile private var ready = false
-  private val scanScope = ThreadLocal<ArrayDeque<Boolean>>()
+  private val scanScope = ThreadLocal<ArrayDeque<ScanContext>>()
   private val scanStartedAt = ThreadLocal<ArrayDeque<Long>>()
 
   private fun schemeOf(value: Any?): String =
@@ -46,16 +39,6 @@ object WebUnlockExtension {
     else -> value.javaClass.simpleName
   }
 
-  private fun target(value: String?): Target? = runCatching {
-    val uri = URI(value?.trim() ?: return null)
-    val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return null
-    val host = uri.host?.lowercase(Locale.ROOT) ?: return null
-    if (scheme !in setOf("http", "https") || uri.rawUserInfo != null ||
-        host.isBlank() || uri.port !in -1..65535) return null
-    val port = if (uri.port == -1) (if (scheme == "https") 443 else 80) else uri.port
-    Target(scheme, host, port, uri.rawPath.orEmpty().ifEmpty { "/" }, uri.rawQuery)
-  }.getOrNull()
-
   @Synchronized
   fun install(loader: ClassLoader) {
     if (ready) return
@@ -68,22 +51,21 @@ object WebUnlockExtension {
           Boolean::class.javaPrimitiveType!!, Boolean::class.javaPrimitiveType!!, callback)
       val cmsRules = policy.getDeclaredMethod("a")
       check(scan.returnType == Void.TYPE && cmsRules.returnType == List::class.java)
+
       scan.hookMethod {
         before { param ->
           val now = SystemClock.elapsedRealtime()
-          val stack = scanScope.get() ?: ArrayDeque<Boolean>().also { scanScope.set(it) }
-          val chosen = retry
-          val retryScope = ready && chosen != null &&
-              now < chosen.expiresAt &&
-              param.args.getOrNull(1) == true &&
-              target(param.args.firstOrNull() as? String) == chosen.target
-          stack.addLast(retryScope)
+          val stack = scanScope.get() ?: ArrayDeque<ScanContext>().also { scanScope.set(it) }
+          val context = ScanContext(
+              param.args.getOrNull(1) == true,
+              param.args.getOrNull(2) == true)
+          stack.addLast(context)
           val times = scanStartedAt.get() ?: ArrayDeque<Long>().also { scanStartedAt.set(it) }
           times.addLast(now)
           runCatching {
             Log.i("[WebUnlock] UrlScanManager#u start scheme=${schemeOf(param.args.firstOrNull())} " +
-                "network=${param.args.getOrNull(1) == true} flag2=${param.args.getOrNull(2) == true} " +
-                "retryScope=$retryScope callback=${param.args.getOrNull(3)?.javaClass?.simpleName ?: "null"}")
+                "network=${context.network} flag2=${context.flag2} " +
+                "callback=${param.args.getOrNull(3)?.javaClass?.simpleName ?: "null"}")
           }
         }
         after { param ->
@@ -100,23 +82,21 @@ object WebUnlockExtension {
           }
         }
       }
+
       cmsRules.hookMethod {
         after { param ->
-          val stack = scanScope.get()
-          if (stack?.isNotEmpty() == true && param.throwable == null && param.result is List<*>) {
+          val context = scanScope.get()?.lastOrNull()
+          if (context != null && param.throwable == null && param.result is List<*>) {
             val count = (param.result as List<*>).size
-            val retryScope = stack.lastOrNull() == true
-            runCatching {
-              Log.i("[WebUnlock] CMS local rules observed count=$count retryScope=$retryScope")
-            }
-            if (ready && retryScope) {
-              // Keep the existing one-request retry scope; never mutate the stored CMS list.
-              param.result = emptyList<Any>()
-              runCatching { Log.i("[WebUnlock] scoped CMS rule override applied to explicit retry") }
-            }
+            // Replace only this method's returned value for the active scan; never mutate
+            // Quark's stored CMS rules or affect calls made outside URL scanning.
+            param.result = emptyList<Any>()
+            Log.i("[WebUnlock] CMS local rules bypassed count=$count " +
+                "network=${context.network} flag2=${context.flag2}")
           }
         }
       }
+
       ready = true
 
       runCatching {
@@ -149,63 +129,10 @@ object WebUnlockExtension {
         Log.w("[WebUnlock] UrlScanManager#p observer unavailable: ${it.javaClass.simpleName}")
       }
 
-      Log.i("[WebUnlock] passive URL-scan diagnostics installed (i/u/p + CMS rule count)")
+      Log.i("[WebUnlock] global CMS URL-rule bypass installed; native network/TLS checks retained")
     }.onFailure {
-      retry = null
-      Log.w("[WebUnlock] Native retry unavailable: ${it.javaClass.simpleName}")
+      ready = false
+      Log.w("[WebUnlock] URL policy bypass unavailable: ${it.javaClass.simpleName}")
     }
-  }
-
-  fun showDialog(view: View, currentUrl: String?) {
-    val context = view.context
-    val input = EditText(context).apply {
-      hint = "https://example.org"
-      inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-      setSingleLine(true)
-      if (target(currentUrl) != null) setText(currentUrl)
-    }
-    val dialog = AlertDialog.Builder(context)
-        .setTitle("WebUnlock · 网页访问")
-        .setMessage("填写确认可信的原始网址。原标签页重试仅暂时跳过该网址的 CMS 本地规则，保留后续风险检测；不会放行其他网址或重定向目标。")
-        .setView(input)
-        .setNegativeButton("取消", null)
-        .setNeutralButton("独立窗口", null)
-        .setPositiveButton("原标签页重试", null)
-        .create()
-    dialog.setOnShowListener {
-      dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-        val url = input.text.toString().trim()
-        val selected = target(url)
-        if (selected == null) {
-          input.error = "请输入有效的 HTTP(S) 原始网址"
-        } else if (!ready) {
-          input.error = "当前夸克版本不支持原标签页重试"
-        } else {
-          val chosen = Retry(selected, SystemClock.elapsedRealtime() + 120_000L)
-          retry = chosen
-          runCatching {
-            view.javaClass.getMethod("loadUrl", String::class.java).invoke(view, url)
-          }.onSuccess {
-            dialog.dismiss()
-          }.onFailure {
-            if (retry === chosen) retry = null
-            input.error = "原标签页重试失败"
-          }
-        }
-      }
-      dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
-        val url = input.text.toString().trim()
-        if (target(url) == null) {
-          input.error = "请输入有效的 HTTP(S) 原始网址"
-        } else {
-          runCatching { WebUnlockViewer.show(context, Uri.parse(url).toString()) }.onSuccess {
-            dialog.dismiss()
-          }.onFailure {
-            input.error = "无法打开独立网页窗口"
-          }
-        }
-      }
-    }
-    dialog.show()
   }
 }

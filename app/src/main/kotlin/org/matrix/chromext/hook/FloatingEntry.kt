@@ -43,7 +43,6 @@ object FloatingEntryHook : BaseHook() {
   private const val MENU_CONSOLE = 3
   private const val MENU_TEST = 4
   private const val MENU_WEB_MANAGE = 5
-  private const val MENU_WEB_UNLOCK = 6
 
   private val entries = WeakHashMap<Any, PopupWindow>()
 
@@ -389,14 +388,9 @@ object FloatingEntryHook : BaseHook() {
     menu.menu.add(0, MENU_CONSOLE, 2, "开发者控制台")
     menu.menu.add(0, MENU_TEST, 3, "JavaScript 执行测试")
     menu.menu.add(0, MENU_WEB_MANAGE, 4, "网页脚本管理")
-    menu.menu.add(0, MENU_WEB_UNLOCK, 5, "网页访问工具")
     menu.setOnMenuItemClickListener { item ->
       Log.i("Quark floating menu action clicked: ${item.title}; url=$safeUrl")
       when (item.itemId) {
-        MENU_WEB_UNLOCK -> {
-          WebUnlockExtension.showDialog(webView, url)
-          true
-        }
         MENU_MANAGE -> {
           QuarkBridge.showManager(webView)
           true
