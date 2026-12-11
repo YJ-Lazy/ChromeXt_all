@@ -1,8 +1,11 @@
 package org.matrix.chromext.hook
 
 import android.os.SystemClock
+import java.lang.reflect.Method
+import java.lang.reflect.Modifier
 import java.net.URI
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import org.matrix.chromext.utils.Log
 import org.matrix.chromext.utils.hookMethod
 
@@ -18,6 +21,65 @@ object WebUnlockExtension {
   @Volatile private var ready = false
   private val scanScope = ThreadLocal<ArrayDeque<ScanContext>>()
   private val scanStartedAt = ThreadLocal<ArrayDeque<Long>>()
+  private val observedCallbackClasses = ConcurrentHashMap.newKeySet<Class<*>>()
+  private val observedCallbackMethods = ConcurrentHashMap.newKeySet<Method>()
+
+  private fun callbackValueShape(value: Any?): String = when (value) {
+    null -> "null"
+    is String -> "String(len=${value.length},scheme=${schemeOf(value)})"
+    is Boolean -> "Boolean($value)"
+    is Number -> "${value.javaClass.simpleName}($value)"
+    is Collection<*> -> "${value.javaClass.simpleName}(size=${value.size})"
+    is Map<*, *> -> "Map(size=${value.size})"
+    else -> value.javaClass.name
+  }
+
+  private fun callbackMethodShape(method: Method): String =
+      "${method.declaringClass.simpleName}#${method.name}(${method.parameterTypes.joinToString { it.simpleName }}):${method.returnType.simpleName}"
+
+  /**
+   * URL scans with network=true dispatch asynchronously. Observe the concrete callback
+   * object so the eventual allow/block decision is visible instead of treating u()'s
+   * short dispatch return as the end of the scan.
+   */
+  private fun observeCallback(callback: Any?) {
+    if (callback == null) {
+      Log.w("[WebUnlock] URL scan callback is null")
+      return
+    }
+    val type = callback.javaClass
+    if (!observedCallbackClasses.add(type)) return
+
+    val signatures = mutableListOf<String>()
+    var current: Class<*>? = type
+    while (current != null && current != Any::class.java) {
+      for (method in runCatching { current!!.declaredMethods }.getOrDefault(emptyArray())) {
+        signatures.add(callbackMethodShape(method))
+        if (Modifier.isAbstract(method.modifiers) || Modifier.isNative(method.modifiers) ||
+            Modifier.isStatic(method.modifiers) || method.isSynthetic || method.isBridge ||
+            method.name in setOf("toString", "hashCode", "equals", "finalize", "clone")) continue
+        if (!observedCallbackMethods.add(method)) continue
+        runCatching {
+          method.hookMethod {
+            before { param ->
+              Log.i("[WebUnlock] scan callback enter ${callbackMethodShape(method)} " +
+                  "args=${param.args.joinToString { callbackValueShape(it) }}")
+            }
+            after { param ->
+              Log.i("[WebUnlock] scan callback exit ${callbackMethodShape(method)} " +
+                  "result=${callbackValueShape(param.result)} " +
+                  "error=${param.throwable?.javaClass?.simpleName ?: "none"}")
+            }
+          }
+        }.onFailure {
+          Log.w("[WebUnlock] callback hook unavailable ${callbackMethodShape(method)}: ${it.javaClass.simpleName}")
+        }
+      }
+      current = current.superclass
+    }
+    Log.i("[WebUnlock] scan callback class=${type.name} " +
+        "methods=${signatures.distinct().joinToString(";").take(1800)}")
+  }
 
   private fun schemeOf(value: Any?): String =
       runCatching {
@@ -60,6 +122,8 @@ object WebUnlockExtension {
               param.args.getOrNull(1) == true,
               param.args.getOrNull(2) == true)
           stack.addLast(context)
+          runCatching { observeCallback(param.args.getOrNull(3)) }
+              .onFailure { Log.w("[WebUnlock] callback observation failed: ${it.javaClass.simpleName}") }
           val times = scanStartedAt.get() ?: ArrayDeque<Long>().also { scanStartedAt.set(it) }
           times.addLast(now)
           runCatching {
