@@ -1,19 +1,20 @@
 package org.matrix.chromext.hook
 
 import android.content.Context
-import java.net.URI
+import android.net.Uri
+import android.graphics.Bitmap
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import org.matrix.chromext.utils.Log
 import org.matrix.chromext.utils.hookBefore
 import org.matrix.chromext.utils.hookMethod
 
 /**
- * Controls Quark's URL-security and SmartProtect interception paths.
+ * Quark URL restriction bypass.
  *
- * The switch suppresses URL scans, queued verdicts, warning UI and forbidden-page
- * redirects. Quark's original preference/CMS values are never changed: they are
- * shadowed only while bypassEnabled is true, so turning the switch off restores
- * the native behavior immediately. Network transport and TLS validation are untouched.
+ * Quark 10.15.0.1125 routes WebView callbacks through UC Nezha's adapter/event bus,
+ * then through SmartProtect and UrlScanManager. All bypass hooks are guarded by one
+ * persisted switch. No network transport, certificate or TLS validation is changed.
  */
 object WebUnlockExtension {
   private const val PREFS_NAME = "ChromeXt"
@@ -23,6 +24,7 @@ object WebUnlockExtension {
       "enable_intercept_scheme",
       "setting_convenient_browsing_assistant"
   )
+  private val loggedHits = ConcurrentHashMap.newKeySet<String>()
 
   @Volatile private var ready = false
   @Volatile private var bypassEnabled = true
@@ -36,16 +38,141 @@ object WebUnlockExtension {
     Log.i("[WebUnlock] URL restriction bypass enabled=$enabled")
   }
 
-  private fun schemeOf(value: Any?): String =
-      runCatching {
-        URI((value as? String)?.trim() ?: "").scheme?.lowercase(Locale.ROOT)
-      }.getOrNull() ?: "unknown"
+  private fun logHitOnce(label: String) {
+    if (loggedHits.add(label)) Log.i("[WebUnlock] bypass hit: $label")
+  }
+
+  private fun urlOf(value: Any?): String? = when (value) {
+    is String -> value
+    null -> null
+    else -> runCatching {
+      value.javaClass.methods.firstOrNull {
+        it.name == "getUrl" && it.parameterCount == 0
+      }?.invoke(value)?.toString()
+    }.getOrNull()
+  }
+
+  private fun isHttpUrl(value: Any?): Boolean {
+    val url = urlOf(value) ?: return false
+    val scheme = runCatching { Uri.parse(url).scheme?.lowercase(Locale.ROOT) }.getOrNull()
+    return scheme == "http" || scheme == "https"
+  }
+
+  /** Install one exact hook. A changed vendor signature cannot block other layers. */
+  private fun hookBefore(
+      owner: Class<*>,
+      methodName: String,
+      parameterTypes: Array<Class<*>>,
+      returnValue: Any?,
+      label: String,
+      shouldBypass: (Array<Any?>) -> Boolean = { true },
+  ) {
+    runCatching {
+      val method = owner.getDeclaredMethod(methodName, *parameterTypes)
+      method.hookBefore { param ->
+        if (bypassEnabled && shouldBypass(param.args)) {
+          param.result = returnValue
+          logHitOnce(label)
+        }
+      }
+      Log.i("[WebUnlock] hook installed: $label")
+    }.onFailure {
+      Log.w("[WebUnlock] hook unavailable: $label")
+    }
+  }
+
+  private fun installUrlScanManager(loader: ClassLoader) {
+    runCatching {
+      val manager = Class.forName("com.ucpro.feature.urlsecurity.UrlScanManager", false, loader)
+      val callback = Class.forName("com.ucpro.feature.urlsecurity.a", false, loader)
+      val info = Class.forName(
+          "com.ucpro.feature.urlsecurity.model.UrlScanInfo", false, loader)
+      val webWindow = Class.forName(
+          "com.ucpro.feature.webwindow.Contract\$View", false, loader)
+
+      hookBefore(manager, "u", arrayOf(
+          String::class.java, Boolean::class.javaPrimitiveType!!,
+          Boolean::class.javaPrimitiveType!!, callback), null, "UrlScanManager#u")
+      hookBefore(manager, "r", arrayOf(
+          String::class.java, info, callback,
+          Boolean::class.javaPrimitiveType!!, Boolean::class.javaPrimitiveType!!),
+          null, "UrlScanManager#r")
+      hookBefore(manager, "s", arrayOf(
+          webWindow, String::class.java, String::class.java), null, "UrlScanManager#s")
+      hookBefore(manager, "t", arrayOf(
+          webWindow, String::class.java), null, "UrlScanManager#t")
+
+      hookBefore(manager, "n", arrayOf(String::class.java), false, "UrlScanManager#n")
+      hookBefore(manager, "p", emptyArray(), false, "UrlScanManager#p")
+      hookBefore(manager, "q", arrayOf(String::class.java), false, "UrlScanManager#q")
+      hookBefore(manager, "m", arrayOf(String::class.java), null, "UrlScanManager#m")
+    }.onFailure {
+      Log.ex(it, "[WebUnlock] UrlScanManager hook setup failed")
+    }
+  }
 
   /**
-   * SmartProtect has a separate preference gate from UrlScanManager. Shadow only
-   * these two URL-interception preferences; never modify the saved native values.
+   * SmartProtect is a separate Nezha plugin. Disable its page lifecycle, async scan
+   * callbacks and final warning/redirect decision, not merely the scan request.
    */
-  private fun installSmartProtectPreferenceOverrides(loader: ClassLoader) {
+  private fun installSmartProtectHooks(loader: ClassLoader) {
+    runCatching {
+      val plugin = Class.forName(
+          "com.ucpro.feature.webwindow.nezha.plugin.f0", false, loader)
+      val pluginClient = Class.forName(
+          "com.ucpro.feature.webwindow.nezha.plugin.f0\$a", false, loader)
+      val pluginObserver = Class.forName(
+          "com.ucpro.feature.webwindow.nezha.plugin.f0\$b", false, loader)
+      val info = Class.forName(
+          "com.ucpro.feature.urlsecurity.model.UrlScanInfo", false, loader)
+      val window = Class.forName(
+          "com.ucpro.ui.base.environment.windowmanager.AbsWindow", false, loader)
+      val ucWebView = Class.forName("com.uc.webview.export.WebView", false, loader)
+
+      hookBefore(plugin, "e", arrayOf(
+          plugin, String::class.java, info, Boolean::class.javaPrimitiveType!!),
+          null, "SmartProtect#e")
+      hookBefore(plugin, "g", arrayOf(
+          plugin, String::class.java, info, Boolean::class.javaPrimitiveType!!),
+          null, "SmartProtect#g")
+      hookBefore(plugin, "h", arrayOf(
+          plugin, String::class.java, window), null, "SmartProtect#h")
+      hookBefore(plugin, "f", arrayOf(
+          plugin, info, String::class.java,
+          Boolean::class.javaPrimitiveType!!, window), null, "SmartProtect#f")
+      hookBefore(plugin, "m", arrayOf(plugin, ucWebView), null, "SmartProtect#onPageFinished")
+      hookBefore(plugin, "o", arrayOf(
+          String::class.java, info, Boolean::class.javaPrimitiveType!!),
+          null, "SmartProtect#scanCallback")
+      hookBefore(plugin, "p", arrayOf(
+          String::class.java, String::class.java), false, "SmartProtect#isCurrentWarning")
+
+      hookBefore(pluginClient, "b", arrayOf(ucWebView, String::class.java),
+          null, "SmartProtectClient#onPageFinished")
+      hookBefore(pluginClient, "c", arrayOf(
+          ucWebView, String::class.java, Bitmap::class.java),
+          null, "SmartProtectClient#onPageStarted")
+      hookBefore(pluginClient, "d", arrayOf(
+          ucWebView, Int::class.javaPrimitiveType!!,
+          String::class.java, String::class.java),
+          null, "SmartProtectClient#onReceivedError")
+      hookBefore(pluginObserver, "d", arrayOf(
+          ucWebView, String::class.java), null, "SmartProtectObserver#onPageFinished")
+
+      val callbackArgs = arrayOf(
+          String::class.java, info, Boolean::class.javaPrimitiveType!!)
+      val warningCallback = Class.forName(
+          "com.ucpro.feature.webwindow.nezha.plugin.h0", false, loader)
+      val scanCallback = Class.forName(
+          "com.ucpro.feature.webwindow.nezha.plugin.z", false, loader)
+      hookBefore(warningCallback, "a", callbackArgs, null, "SmartProtect#warningCallback")
+      hookBefore(scanCallback, "a", callbackArgs, null, "SmartProtect#resultCallback")
+    }.onFailure {
+      Log.ex(it, "[WebUnlock] SmartProtect hook setup failed")
+    }
+  }
+
+  private fun installPreferenceOverrides(loader: ClassLoader) {
     runCatching {
       val preferences = Class.forName("ek3.a", false, loader)
       val read = preferences.getDeclaredMethod(
@@ -54,11 +181,15 @@ object WebUnlockExtension {
       read.hookMethod {
         after { param ->
           val key = param.args.getOrNull(0) as? String
-          if (bypassEnabled && key != null && key in smartProtectPreferences) param.result = false
+          if (bypassEnabled && key != null && key in smartProtectPreferences) {
+            param.result = false
+            logHitOnce("SmartProtect preference gate")
+          }
         }
       }
+      Log.i("[WebUnlock] hook installed: SmartProtect preferences")
     }.onFailure {
-      Log.w("[WebUnlock] SmartProtect preference override unavailable: ${it.javaClass.simpleName}")
+      Log.w("[WebUnlock] SmartProtect preference override unavailable")
     }
 
     runCatching {
@@ -70,43 +201,57 @@ object WebUnlockExtension {
         after { param ->
           val key = param.args.getOrNull(0) as? String
           val urlPolicyKey = key != null &&
-              (key.startsWith("cms_url_security_") || key.startsWith("cms_url_scan_"))
-          if (bypassEnabled && urlPolicyKey) param.result = false
+              (key.startsWith("cms_url_security_") ||
+                  key.startsWith("cms_url_scan_") ||
+                  key == "cms_enable_reinit_scam_origin_url")
+          if (bypassEnabled && urlPolicyKey) {
+            param.result = false
+            logHitOnce("URL-security CMS switches")
+          }
         }
       }
+      Log.i("[WebUnlock] hook installed: URL-security CMS switches")
     }.onFailure {
-      Log.w("[WebUnlock] URL-security CMS override unavailable: ${it.javaClass.simpleName}")
+      Log.w("[WebUnlock] URL-security CMS override unavailable")
     }
   }
 
-  /** Suppress any late verdict/UI callback that was queued before the switch changed. */
-  private fun installWarningUiBypass(loader: ClassLoader) {
+  /**
+   * Quark 10.15.0.1125's concrete Nezha WebViewClient is b. Its request callbacks
+   * dispatch through af1.a before falling back to UC WebViewClient. Hook both layers
+   * directly instead of waiting for setWebViewClient() or relying on an after-hook.
+   */
+  private fun installUcRequestBypass(loader: ClassLoader) {
     runCatching {
-      val plugin = Class.forName(
-          "com.ucpro.feature.webwindow.nezha.plugin.f0", false, loader)
-      val info = Class.forName(
-          "com.ucpro.feature.urlsecurity.model.UrlScanInfo", false, loader)
-      val window = Class.forName(
-          "com.ucpro.ui.base.environment.windowmanager.AbsWindow", false, loader)
+      val client = Class.forName("com.uc.nezha.adapter.impl.b", false, loader)
+      val ucWebView = Class.forName("com.uc.webview.export.WebView", false, loader)
+      val request = Class.forName(
+          "com.uc.webview.export.WebResourceRequest", false, loader)
 
-      // f0.f(UrlScanInfo, URL, ...) is the final SmartProtect warning/redirect decision.
-      val showWarning = plugin.getDeclaredMethod(
-          "f", plugin, info, String::class.java,
-          Boolean::class.javaPrimitiveType!!, window)
-      check(showWarning.returnType == Void.TYPE)
-      showWarning.hookBefore { param ->
-        if (bypassEnabled) param.result = null
+      hookBefore(client, "shouldInterceptRequest", arrayOf(ucWebView, request),
+          null, "UC/U4 shouldInterceptRequest(WebResourceRequest)") {
+        it.size >= 2 && isHttpUrl(it.getOrNull(1))
       }
-
-      // f0.o(...) forwards asynchronous scan results to the current WebWindow.
-      val deliverVerdict = plugin.getDeclaredMethod(
-          "o", String::class.java, info, Boolean::class.javaPrimitiveType!!)
-      check(deliverVerdict.returnType == Void.TYPE)
-      deliverVerdict.hookBefore { param ->
-        if (bypassEnabled) param.result = null
+      hookBefore(client, "shouldInterceptRequest", arrayOf(ucWebView, String::class.java),
+          null, "UC/U4 shouldInterceptRequest(String)") {
+        it.size >= 2 && isHttpUrl(it.getOrNull(1))
       }
     }.onFailure {
-      Log.w("[WebUnlock] SmartProtect warning callback override unavailable: ${it.javaClass.simpleName}")
+      Log.ex(it, "[WebUnlock] UC/U4 WebViewClient hook setup failed")
+    }
+
+    runCatching {
+      val dispatcher = Class.forName("af1.a", false, loader)
+      val webContainer = Class.forName("xe1.b", false, loader)
+      val eventCallback = Class.forName("af1.b", false, loader)
+      hookBefore(dispatcher, "a", arrayOf(
+          webContainer, String::class.java, eventCallback, Array<Any>::class.java),
+          false, "Nezha request-interception event") {
+        val event = it.getOrNull(1) as? String
+        event == "shouldInterceptRequest_1_1" || event == "shouldInterceptRequest_1_2"
+      }
+    }.onFailure {
+      Log.ex(it, "[WebUnlock] Nezha event dispatcher hook setup failed")
     }
   }
 
@@ -118,69 +263,13 @@ object WebUnlockExtension {
           .getBoolean(PREF_BYPASS, true)
     }.getOrDefault(true)
 
-    runCatching {
-      // Signatures verified against the supplied Quark 10.15.0.1125 classes5.dex.
-      val manager = Class.forName("com.ucpro.feature.urlsecurity.UrlScanManager", false, loader)
-      val callback = Class.forName("com.ucpro.feature.urlsecurity.a", false, loader)
-      val info = Class.forName(
-          "com.ucpro.feature.urlsecurity.model.UrlScanInfo", false, loader)
-      val webWindow = Class.forName(
-          "com.ucpro.feature.webwindow.Contract\$View", false, loader)
+    installUrlScanManager(loader)
+    installSmartProtectHooks(loader)
+    installPreferenceOverrides(loader)
+    installUcRequestBypass(loader)
 
-      // u(String, boolean, boolean, callback): CMS, cache and remote URL-scan entry.
-      val scan = manager.getDeclaredMethod(
-          "u", String::class.java, Boolean::class.javaPrimitiveType!!,
-          Boolean::class.javaPrimitiveType!!, callback)
-      check(scan.returnType == Void.TYPE)
-
-      // r(...) dispatches scan verdicts asynchronously to the active tab.
-      val dispatch = manager.getDeclaredMethod(
-          "r", String::class.java, info, callback,
-          Boolean::class.javaPrimitiveType!!, Boolean::class.javaPrimitiveType!!)
-      check(dispatch.returnType == Void.TYPE)
-
-      // s(...) and t(...) are Quark's two native forbidden-page redirect paths.
-      val redirectError = manager.getDeclaredMethod(
-          "s", webWindow, String::class.java, String::class.java)
-      val redirectForbidden = manager.getDeclaredMethod(
-          "t", webWindow, String::class.java)
-      check(redirectError.returnType == Void.TYPE && redirectForbidden.returnType == Void.TYPE)
-
-      scan.hookBefore { param ->
-        if (bypassEnabled) param.result = null
-      }
-      dispatch.hookBefore { param ->
-        if (bypassEnabled) param.result = null
-      }
-      redirectError.hookBefore { param ->
-        if (bypassEnabled) param.result = null
-      }
-      redirectForbidden.hookBefore { param ->
-        if (bypassEnabled) param.result = null
-      }
-
-      // p()/q() identify Quark's own forbidden-page state.
-      val isDisplayingBlockPage = manager.getDeclaredMethod("p")
-      val isBlockUrl = manager.getDeclaredMethod("q", String::class.java)
-      check(isDisplayingBlockPage.returnType == Boolean::class.javaPrimitiveType)
-      check(isBlockUrl.returnType == Boolean::class.javaPrimitiveType)
-
-      isDisplayingBlockPage.hookMethod {
-        after { param -> if (bypassEnabled) param.result = false }
-      }
-      isBlockUrl.hookMethod {
-        after { param -> if (bypassEnabled) param.result = false }
-      }
-
-      installSmartProtectPreferenceOverrides(loader)
-      installWarningUiBypass(loader)
-
-      ready = true
-      Log.i("[WebUnlock] URL-security + SmartProtect bypass installed; enabled=$bypassEnabled; " +
-          "native network/TLS checks retained")
-    }.onFailure {
-      ready = false
-      Log.ex(it, "[WebUnlock] URL-security bypass initialization failed")
-    }
+    ready = true
+    Log.i("[WebUnlock] Quark 10.15 restriction hooks installed; enabled=$bypassEnabled; " +
+        "network transport and TLS validation retained")
   }
 }
