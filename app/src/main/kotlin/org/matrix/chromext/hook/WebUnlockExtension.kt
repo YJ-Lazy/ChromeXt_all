@@ -24,6 +24,27 @@ object WebUnlockExtension {
   @Volatile private var retry: Retry? = null
   @Volatile private var ready = false
   private val scanScope = ThreadLocal<ArrayDeque<Boolean>>()
+  private val scanStartedAt = ThreadLocal<ArrayDeque<Long>>()
+
+  private fun schemeOf(value: Any?): String =
+      runCatching {
+        URI((value as? String)?.trim() ?: "").scheme?.lowercase(Locale.ROOT)
+      }.getOrNull() ?: "unknown"
+
+  // i() may expose internal state text; record only its shape, never its contents.
+  private fun stateShape(value: Any?): String = when (value) {
+    null -> "null"
+    is String -> {
+      val kind = when {
+        value.isBlank() -> "blank"
+        value.length <= 16 && value.all { it.isDigit() } -> "numeric"
+        schemeOf(value) in setOf("http", "https") -> "url"
+        else -> "text"
+      }
+      "$kind(len=${value.length})"
+    }
+    else -> value.javaClass.simpleName
+  }
 
   private fun target(value: String?): Target? = runCatching {
     val uri = URI(value?.trim() ?: return null)
@@ -49,30 +70,86 @@ object WebUnlockExtension {
       check(scan.returnType == Void.TYPE && cmsRules.returnType == List::class.java)
       scan.hookMethod {
         before { param ->
+          val now = SystemClock.elapsedRealtime()
           val stack = scanScope.get() ?: ArrayDeque<Boolean>().also { scanScope.set(it) }
           val chosen = retry
-          stack.addLast(ready && chosen != null &&
-              SystemClock.elapsedRealtime() < chosen.expiresAt &&
+          val retryScope = ready && chosen != null &&
+              now < chosen.expiresAt &&
               param.args.getOrNull(1) == true &&
-              target(param.args.firstOrNull() as? String) == chosen.target)
+              target(param.args.firstOrNull() as? String) == chosen.target
+          stack.addLast(retryScope)
+          val times = scanStartedAt.get() ?: ArrayDeque<Long>().also { scanStartedAt.set(it) }
+          times.addLast(now)
+          runCatching {
+            Log.i("[WebUnlock] UrlScanManager#u start scheme=${schemeOf(param.args.firstOrNull())} " +
+                "network=${param.args.getOrNull(1) == true} flag2=${param.args.getOrNull(2) == true} " +
+                "retryScope=$retryScope callback=${param.args.getOrNull(3)?.javaClass?.simpleName ?: "null"}")
+          }
         }
-        after {
+        after { param ->
+          val times = scanStartedAt.get()
+          val started = times?.removeLastOrNull()
+          if (times?.isEmpty() == true) scanStartedAt.remove()
           val stack = scanScope.get()
           stack?.removeLastOrNull()
           if (stack?.isEmpty() == true) scanScope.remove()
+          runCatching {
+            val elapsed = started?.let { (SystemClock.elapsedRealtime() - it).coerceAtLeast(0L) }
+            val error = param.throwable?.javaClass?.simpleName ?: "none"
+            Log.i("[WebUnlock] UrlScanManager#u returned dispatchMs=${elapsed ?: -1} error=$error")
+          }
         }
       }
       cmsRules.hookMethod {
         after { param ->
-          if (ready && scanScope.get()?.lastOrNull() == true &&
-              param.throwable == null && param.result is List<*>) {
-            // Return a temporary empty list to this scan only. Never mutate the stored CMS list.
-            // Quark then proceeds through its own cache/network decision path.
-            param.result = emptyList<Any>()
+          val stack = scanScope.get()
+          if (stack?.isNotEmpty() == true && param.throwable == null && param.result is List<*>) {
+            val count = (param.result as List<*>).size
+            val retryScope = stack.lastOrNull() == true
+            runCatching {
+              Log.i("[WebUnlock] CMS local rules observed count=$count retryScope=$retryScope")
+            }
+            if (ready && retryScope) {
+              // Keep the existing one-request retry scope; never mutate the stored CMS list.
+              param.result = emptyList<Any>()
+              runCatching { Log.i("[WebUnlock] scoped CMS rule override applied to explicit retry") }
+            }
           }
         }
       }
       ready = true
+
+      runCatching {
+        val state = manager.getDeclaredMethod("i")
+        check(state.parameterCount == 0 && state.returnType == String::class.java)
+        state.hookMethod {
+          after { param ->
+            runCatching {
+              Log.i("[WebUnlock] UrlScanManager#i resultShape=${stateShape(param.result)} " +
+                  "error=${param.throwable?.javaClass?.simpleName ?: "none"}")
+            }
+          }
+        }
+      }.onFailure {
+        Log.w("[WebUnlock] UrlScanManager#i observer unavailable: ${it.javaClass.simpleName}")
+      }
+
+      runCatching {
+        val protection = manager.getDeclaredMethod("p")
+        check(protection.parameterCount == 0 && protection.returnType == Boolean::class.javaPrimitiveType)
+        protection.hookMethod {
+          after { param ->
+            runCatching {
+              Log.i("[WebUnlock] UrlScanManager#p enabled=${param.result == true} " +
+                  "error=${param.throwable?.javaClass?.simpleName ?: "none"}")
+            }
+          }
+        }
+      }.onFailure {
+        Log.w("[WebUnlock] UrlScanManager#p observer unavailable: ${it.javaClass.simpleName}")
+      }
+
+      Log.i("[WebUnlock] passive URL-scan diagnostics installed (i/u/p + CMS rule count)")
     }.onFailure {
       retry = null
       Log.w("[WebUnlock] Native retry unavailable: ${it.javaClass.simpleName}")
