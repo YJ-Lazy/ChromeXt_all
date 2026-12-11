@@ -273,6 +273,9 @@ object WebUnlockExtension {
             (path.contains("/routes/error") || path.contains("/routes/home")))
   }
 
+  fun shouldCancelBlockPageNavigation(value: Any?): Boolean =
+    bypassEnabled && isQuarkBlockPage(value)
+
   private fun installNativeWebViewClientBypass(loader: ClassLoader) {
     runCatching {
       val client = Class.forName(
@@ -313,6 +316,34 @@ object WebUnlockExtension {
         }
       }
       Log.i("[WebUnlock] hook installed: WebViewClientImpl#shouldInterceptRequest")
+
+      // Some Quark paths call loadUrl directly instead of passing through the
+      // WebViewClient callback. Suppress only the two known Quark warning routes.
+      runCatching {
+        val load = ucWebView.getDeclaredMethod("loadUrl", String::class.java)
+        load.hookBefore { param ->
+          if (bypassEnabled && isQuarkBlockPage(param.args.getOrNull(0))) {
+            param.result = null
+            logHitOnce("UC WebView#loadUrl warning-page redirect suppressed")
+          }
+        }
+        Log.i("[WebUnlock] hook installed: UC WebView#loadUrl(String)")
+      }.onFailure {
+        Log.w("[WebUnlock] UC WebView#loadUrl(String) hook unavailable")
+      }
+      runCatching {
+        val load = ucWebView.getDeclaredMethod(
+            "loadUrl", String::class.java, java.util.Map::class.java)
+        load.hookBefore { param ->
+          if (bypassEnabled && isQuarkBlockPage(param.args.getOrNull(0))) {
+            param.result = null
+            logHitOnce("UC WebView#loadUrl(String,Map) warning-page redirect suppressed")
+          }
+        }
+        Log.i("[WebUnlock] hook installed: UC WebView#loadUrl(String,Map)")
+      }.onFailure {
+        Log.w("[WebUnlock] UC WebView#loadUrl(String,Map) hook unavailable")
+      }
     }.onFailure {
       Log.ex(it, "[WebUnlock] native WebViewClient hook setup failed")
     }

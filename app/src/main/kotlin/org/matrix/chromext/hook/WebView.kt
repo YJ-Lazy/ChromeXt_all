@@ -166,10 +166,12 @@ object WebViewHook : BaseHook() {
               val http = Chrome.packageName == "com.quark.browser" &&
                   param.args.size >= 2 && isHttpNavigation(target)
               val bypass = http && WebUnlockExtension.isEnabled()
+              val blockPage = bypass &&
+                  WebUnlockExtension.shouldCancelBlockPageNavigation(target)
               Log.i("[WebUnlock] navigation shouldOverrideUrlLoading " +
                   "class=${method.declaringClass.name} scheme=${navigationScheme(target)} " +
-                  "http=$http action=${if (bypass) "bypass" else "native"}")
-              if (bypass) param.result = false
+                  "http=$http action=${when { !bypass -> "native"; blockPage -> "cancel-quark-block-page"; else -> "bypass" }}")
+              if (bypass) param.result = blockPage
             }
           } else if (method.name == "shouldInterceptRequest" &&
               !method.returnType.isPrimitive && method.returnType != Void.TYPE) {
