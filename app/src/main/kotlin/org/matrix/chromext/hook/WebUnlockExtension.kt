@@ -159,22 +159,17 @@ object WebUnlockExtension {
         if (bypassEnabled) param.result = null
       }
 
-      // p()/q()/m() identify Quark's own block page and cached scan verdicts.
+      // p()/q() identify Quark's own forbidden-page state.
       val isDisplayingBlockPage = manager.getDeclaredMethod("p")
       val isBlockUrl = manager.getDeclaredMethod("q", String::class.java)
-      val cachedVerdict = manager.getDeclaredMethod("m", String::class.java)
       check(isDisplayingBlockPage.returnType == Boolean::class.javaPrimitiveType)
       check(isBlockUrl.returnType == Boolean::class.javaPrimitiveType)
-      check(cachedVerdict.returnType == info)
 
       isDisplayingBlockPage.hookMethod {
         after { param -> if (bypassEnabled) param.result = false }
       }
       isBlockUrl.hookMethod {
         after { param -> if (bypassEnabled) param.result = false }
-      }
-      cachedVerdict.hookMethod {
-        after { param -> if (bypassEnabled) param.result = null }
       }
 
       installSmartProtectPreferenceOverrides(loader)

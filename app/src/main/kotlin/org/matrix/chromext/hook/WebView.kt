@@ -178,10 +178,12 @@ object WebViewHook : BaseHook() {
             // Apply this to main-frame and subresource requests; the live switch restores the
             // original Quark response unchanged when disabled.
             method.hookAfter { param ->
-              val target = param.args.firstOrNull { isHttpNavigation(it) }
+              // Both UC overloads place the requested URL/request at argument 1;
+              // argument 0 is the WebView's current URL and must not be used here.
+              val target = param.args.getOrNull(1)
               if (Chrome.packageName == "com.quark.browser" &&
                   WebUnlockExtension.isEnabled() &&
-                  target != null && param.throwable == null && param.result != null) {
+                  isHttpNavigation(target) && param.throwable == null && param.result != null) {
                 param.result = null
               }
             }
