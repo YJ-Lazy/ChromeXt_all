@@ -115,22 +115,26 @@ object WebViewHook : BaseHook() {
         if (method.name !in names || java.lang.reflect.Modifier.isAbstract(method.modifiers)) continue
         if (!synchronized(navigationMethods) { navigationMethods.add(method) }) continue
         runCatching {
-          method.hookAfter { param ->
-            // Quark's Nezha adapter consumes restricted HTTP(S) navigations and replaces
-            // them with its own page. Let UC WebView continue the original web navigation.
-            // Non-web schemes (intent:, tel:, market:, etc.) retain Quark's native handling.
-            if (Chrome.packageName == "com.quark.browser" &&
-                method.name == "shouldOverrideUrlLoading" &&
-                method.returnType == Boolean::class.javaPrimitiveType &&
-                param.result == true && param.args.size >= 2 &&
-                isHttpNavigation(param.args[1])) {
-              param.result = false
-              Log.i("[WebUnlock] Nezha HTTP(S) navigation passed through to UC WebView")
+          if (method.name == "shouldOverrideUrlLoading" &&
+              method.returnType == Boolean::class.javaPrimitiveType) {
+            // Skip Nezha's handler BEFORE it can replace the requested page with its
+            // restriction page. Changing the return value in an after-hook is too late:
+            // Nezha may already have loaded that page, then UC loads the original URL too,
+            // leaving two entries in the tab's back stack.
+            method.hookBefore { param ->
+              if (Chrome.packageName == "com.quark.browser" &&
+                  param.args.size >= 2 && isHttpNavigation(param.args[1])) {
+                param.result = false
+                Log.i("[WebUnlock] Nezha HTTP(S) handler skipped before execution")
+              }
             }
-            val result = if (method.returnType == Boolean::class.javaPrimitiveType) {
-              param.result?.toString() ?: "unknown"
-            } else "completed"
-            Log.d("[CX-NAV] ${method.name} result=$result")
+          } else {
+            method.hookAfter { param ->
+              val result = if (method.returnType == Boolean::class.javaPrimitiveType) {
+                param.result?.toString() ?: "unknown"
+              } else "completed"
+              Log.d("[CX-NAV] ${method.name} result=$result")
+            }
           }
         }.onFailure { Log.d("[CX-NAV] unavailable: ${method.name}") }
       }
