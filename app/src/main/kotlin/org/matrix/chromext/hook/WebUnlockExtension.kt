@@ -255,6 +255,91 @@ object WebUnlockExtension {
     }
   }
 
+
+  /**
+   * Quark 10.15.0.1125's actual browser delegate sits below the UC Nezha adapter.
+   * Its shouldOverrideUrlLoading performs URL security decisions and can navigate to
+   * the built-in b.quark.cn warning routes. The adapter-level hook alone does not
+   * intercept this delegate call.
+   */
+  private fun isQuarkBlockPage(value: Any?): Boolean {
+    val url = urlOf(value) ?: return false
+    val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
+    if (uri.host?.lowercase(Locale.ROOT) != "b.quark.cn") return false
+    val path = uri.path.orEmpty()
+    return path == "/apps/qknativeh5/routes/error" ||
+        path == "/apps/LLzZIUmEK/routes/home" ||
+        (path.startsWith("/apps/") &&
+            (path.contains("/routes/error") || path.contains("/routes/home")))
+  }
+
+  private fun installNativeWebViewClientBypass(loader: ClassLoader) {
+    runCatching {
+      val client = Class.forName(
+          "com.ucpro.feature.webwindow.webview.WebViewClientImpl", false, loader)
+      val ucWebView = Class.forName("com.uc.webview.export.WebView", false, loader)
+      val request = Class.forName(
+          "com.uc.webview.export.WebResourceRequest", false, loader)
+
+      val navigation = client.getDeclaredMethod(
+          "shouldOverrideUrlLoading", ucWebView, request)
+      navigation.hookBefore { param ->
+        if (bypassEnabled) {
+          val target = param.args.getOrNull(1)
+          if (isHttpUrl(target)) {
+            val blockPage = isQuarkBlockPage(target)
+            // false = allow normal HTTP(S) navigation; true = cancel Quark's own
+            // warning-page redirect so the original destination remains in place.
+            param.result = blockPage
+            if (blockPage) {
+              val path = runCatching { Uri.parse(urlOf(target).orEmpty()).encodedPath }
+                  .getOrNull() ?: "unknown"
+              logHitOnce("suppressed Quark warning-page navigation: $path")
+            } else {
+              logHitOnce("WebViewClientImpl HTTP navigation bypass")
+            }
+          }
+        }
+      }
+      Log.i("[WebUnlock] hook installed: WebViewClientImpl#shouldOverrideUrlLoading")
+
+      val interception = client.getDeclaredMethod(
+          "shouldInterceptRequest", ucWebView, request)
+      interception.hookBefore { param ->
+        if (bypassEnabled && isHttpUrl(param.args.getOrNull(1))) {
+          // Skip Quark's synthetic WebResourceResponse; null restores normal UC network IO.
+          param.result = null
+          logHitOnce("WebViewClientImpl#shouldInterceptRequest")
+        }
+      }
+      Log.i("[WebUnlock] hook installed: WebViewClientImpl#shouldInterceptRequest")
+    }.onFailure {
+      Log.ex(it, "[WebUnlock] native WebViewClient hook setup failed")
+    }
+
+    // A second, independent URL gate used by Quark's MaliciousJumpIntercept component.
+    runCatching {
+      val interceptor = Class.forName("dg3.d", false, loader)
+      val webWindow = Class.forName(
+          "com.ucpro.feature.webwindow.WebWindow", false, loader)
+      val ucWebView = Class.forName("com.uc.webview.export.WebView", false, loader)
+      val request = Class.forName(
+          "com.uc.webview.export.WebResourceRequest", false, loader)
+      val callback = Class.forName("dg3.d\$a", false, loader)
+      val check = interceptor.getDeclaredMethod(
+          "i", Context::class.java, webWindow, ucWebView, request, callback)
+      check.hookBefore { param ->
+        if (bypassEnabled && isHttpUrl(param.args.getOrNull(3))) {
+          param.result = false
+          logHitOnce("MaliciousJumpIntercept#i")
+        }
+      }
+      Log.i("[WebUnlock] hook installed: MaliciousJumpIntercept#i")
+    }.onFailure {
+      Log.w("[WebUnlock] MaliciousJumpIntercept hook unavailable")
+    }
+  }
+
   @Synchronized
   fun install(loader: ClassLoader, context: Context) {
     if (ready) return
@@ -267,6 +352,7 @@ object WebUnlockExtension {
     installSmartProtectHooks(loader)
     installPreferenceOverrides(loader)
     installUcRequestBypass(loader)
+    installNativeWebViewClientBypass(loader)
 
     ready = true
     Log.i("[WebUnlock] Quark 10.15 restriction hooks installed; enabled=$bypassEnabled; " +
