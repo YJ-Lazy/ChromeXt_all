@@ -107,6 +107,48 @@ object WebViewHook : BaseHook() {
     return scheme == "http" || scheme == "https"
   }
 
+  private fun navigationScheme(value: Any?): String =
+      navigationUrl(value)?.let { runCatching { Uri.parse(it).scheme?.lowercase() }.getOrNull() }
+          ?: "unknown"
+
+  private fun readNavigationProperty(value: Any?, getter: String): String? = runCatching {
+    value?.javaClass?.methods?.firstOrNull { it.name == getter && it.parameterCount == 0 }
+        ?.invoke(value)?.toString()
+  }.getOrNull()
+
+  private fun navigationDetail(method: java.lang.reflect.Method, args: Array<Any?>, result: Any?): String =
+      when (method.name) {
+        "onReceivedError" -> {
+          val error = args.firstOrNull { readNavigationProperty(it, "getErrorCode") != null }
+          val code = readNavigationProperty(error, "getErrorCode")
+              ?: args.filterIsInstance<Int>().firstOrNull()?.toString()
+          if (code == null) "" else " errorCode=$code"
+        }
+        "onReceivedHttpError" -> {
+          val response = args.firstOrNull { readNavigationProperty(it, "getStatusCode") != null }
+          val status = readNavigationProperty(response, "getStatusCode")
+          if (status == null) "" else " httpStatus=$status"
+        }
+        "onReceivedSslError" -> {
+          val error = args.firstOrNull { readNavigationProperty(it, "getPrimaryError") != null }
+          val primary = readNavigationProperty(error, "getPrimaryError")
+          if (primary == null) "" else " sslPrimaryError=$primary"
+        }
+        "onSafeBrowsingHit" -> " threatType=${args.lastOrNull() ?: "unknown"}"
+        "shouldInterceptRequest" -> {
+          val request = args.firstOrNull {
+            readNavigationProperty(it, "isForMainFrame") != null ||
+                readNavigationProperty(it, "getIsForMainFrame") != null
+          }
+          val mainFrame = readNavigationProperty(request, "isForMainFrame")
+              ?: readNavigationProperty(request, "getIsForMainFrame") ?: "unknown"
+          " intercepted=${result != null} mainFrame=$mainFrame " +
+              "response=${result?.javaClass?.simpleName ?: "null"}"
+        }
+        "onRenderProcessGone" -> " didCrash=${readNavigationProperty(args.lastOrNull(), "didCrash") ?: "unknown"}"
+        else -> ""
+      }
+
   private fun observeNavigation(type: Class<*>, names: Set<String>) {
     var current: Class<*>? = type
     while (current != null && current != Any::class.java) {
@@ -117,23 +159,29 @@ object WebViewHook : BaseHook() {
         runCatching {
           if (method.name == "shouldOverrideUrlLoading" &&
               method.returnType == Boolean::class.javaPrimitiveType) {
-            // Skip Nezha's handler BEFORE it can replace the requested page with its
-            // restriction page. Changing the return value in an after-hook is too late:
-            // Nezha may already have loaded that page, then UC loads the original URL too,
-            // leaving two entries in the tab's back stack.
+            // Skip the browser's HTTP(S) restriction handler before it can replace the
+            // requested page. Non-web schemes retain Quark's native handling.
             method.hookBefore { param ->
-              if (Chrome.packageName == "com.quark.browser" &&
-                  param.args.size >= 2 && isHttpNavigation(param.args[1])) {
-                param.result = false
-                Log.i("[WebUnlock] Nezha HTTP(S) handler skipped before execution")
-              }
+              val target = param.args.getOrNull(1)
+              val http = Chrome.packageName == "com.quark.browser" &&
+                  param.args.size >= 2 && isHttpNavigation(target)
+              Log.i("[WebUnlock] navigation shouldOverrideUrlLoading " +
+                  "class=${method.declaringClass.name} scheme=${navigationScheme(target)} " +
+                  "http=$http action=${if (http) "bypass" else "native"}")
+              if (http) param.result = false
             }
           } else {
             method.hookAfter { param ->
-              val result = if (method.returnType == Boolean::class.javaPrimitiveType) {
-                param.result?.toString() ?: "unknown"
-              } else "completed"
-              Log.d("[CX-NAV] ${method.name} result=$result")
+              val target = param.args.firstOrNull { isHttpNavigation(it) }
+                  ?: param.args.firstOrNull { navigationUrl(it) != null }
+              val scheme = navigationScheme(target)
+              val result = when {
+                param.throwable != null -> "error:${param.throwable?.javaClass?.simpleName}"
+                method.returnType == Boolean::class.javaPrimitiveType -> param.result?.toString() ?: "unknown"
+                else -> param.result?.javaClass?.simpleName ?: "completed"
+              }
+              Log.i("[WebUnlock] navigation ${method.declaringClass.simpleName}#${method.name} " +
+                  "scheme=$scheme result=$result${navigationDetail(method, param.args, param.result)}")
             }
           }
         }.onFailure { Log.d("[CX-NAV] unavailable: ${method.name}") }
@@ -146,7 +194,7 @@ object WebViewHook : BaseHook() {
     observeNavigation(clientClass, setOf("shouldOverrideUrlLoading", "onPageStarted",
         "onPageFinished", "onReceivedError", "onReceivedHttpError",
         "onReceivedSslError", "onSafeBrowsingHit", "doUpdateVisitedHistory",
-        "onPageCommitVisible"))
+        "onPageCommitVisible", "shouldInterceptRequest", "onRenderProcessGone"))
     val started = findMethod(clientClass, true) {
           name == "onPageStarted" && parameterCount == 3
         }
