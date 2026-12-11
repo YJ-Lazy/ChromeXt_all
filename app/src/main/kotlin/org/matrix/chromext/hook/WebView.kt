@@ -88,7 +88,33 @@ object WebViewHook : BaseHook() {
     }
   }
 
+  private val navigationMethods = mutableSetOf<java.lang.reflect.Method>()
+  private fun observeNavigation(type: Class<*>, names: Set<String>) {
+    var current: Class<*>? = type
+    while (current != null && current != Any::class.java) {
+      val methods = runCatching { current!!.declaredMethods }.getOrDefault(emptyArray())
+      for (method in methods) {
+        if (method.name !in names || java.lang.reflect.Modifier.isAbstract(method.modifiers)) continue
+        if (!synchronized(navigationMethods) { navigationMethods.add(method) }) continue
+        runCatching {
+          method.hookAfter { param ->
+            // Record event categories only: never URLs, headers, bodies or credentials.
+            val result = if (method.returnType == Boolean::class.javaPrimitiveType) {
+              param.result?.toString() ?: "unknown"
+            } else "completed"
+            Log.d("[CX-NAV] ${method.name} result=$result")
+          }
+        }.onFailure { Log.d("[CX-NAV] unavailable: ${method.name}") }
+      }
+      current = current.superclass
+    }
+  }
+
   private fun hookUcWebViewClient(clientClass: Class<*>) {
+    observeNavigation(clientClass, setOf("shouldOverrideUrlLoading", "onPageStarted",
+        "onPageFinished", "onReceivedError", "onReceivedHttpError",
+        "onReceivedSslError", "onSafeBrowsingHit", "doUpdateVisitedHistory",
+        "onPageCommitVisible"))
     val started = findMethod(clientClass, true) {
           name == "onPageStarted" && parameterCount == 3
         }
@@ -143,6 +169,7 @@ object WebViewHook : BaseHook() {
         }
 
     if (Chrome.packageName == "com.quark.browser") {
+      observeNavigation(WebView!!, setOf("loadUrl", "postUrl", "reload", "goBack", "goForward", "stopLoading"))
       findMethod(WebView!!) { name == "setWebViewClient" }
           .hookAfter {
             val client = it.args.firstOrNull()
