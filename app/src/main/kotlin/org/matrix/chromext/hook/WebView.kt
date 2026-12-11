@@ -1,6 +1,7 @@
 package org.matrix.chromext.hook
 
 import android.app.Activity
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import java.lang.ref.WeakReference
@@ -89,6 +90,23 @@ object WebViewHook : BaseHook() {
   }
 
   private val navigationMethods = mutableSetOf<java.lang.reflect.Method>()
+
+  private fun navigationUrl(value: Any?): String? {
+    if (value is String) return value
+    if (value == null) return null
+    return runCatching {
+      value.javaClass.methods.firstOrNull {
+        it.name == "getUrl" && it.parameterCount == 0
+      }?.invoke(value)?.toString()
+    }.getOrNull()
+  }
+
+  private fun isHttpNavigation(value: Any?): Boolean {
+    val url = navigationUrl(value) ?: return false
+    val scheme = runCatching { Uri.parse(url).scheme?.lowercase() }.getOrNull()
+    return scheme == "http" || scheme == "https"
+  }
+
   private fun observeNavigation(type: Class<*>, names: Set<String>) {
     var current: Class<*>? = type
     while (current != null && current != Any::class.java) {
@@ -98,7 +116,17 @@ object WebViewHook : BaseHook() {
         if (!synchronized(navigationMethods) { navigationMethods.add(method) }) continue
         runCatching {
           method.hookAfter { param ->
-            // Record event categories only: never URLs, headers, bodies or credentials.
+            // Quark's Nezha adapter consumes restricted HTTP(S) navigations and replaces
+            // them with its own page. Let UC WebView continue the original web navigation.
+            // Non-web schemes (intent:, tel:, market:, etc.) retain Quark's native handling.
+            if (Chrome.packageName == "com.quark.browser" &&
+                method.name == "shouldOverrideUrlLoading" &&
+                method.returnType == Boolean::class.javaPrimitiveType &&
+                param.result == true && param.args.size >= 2 &&
+                isHttpNavigation(param.args[1])) {
+              param.result = false
+              Log.i("[WebUnlock] Nezha HTTP(S) navigation passed through to UC WebView")
+            }
             val result = if (method.returnType == Boolean::class.javaPrimitiveType) {
               param.result?.toString() ?: "unknown"
             } else "completed"
