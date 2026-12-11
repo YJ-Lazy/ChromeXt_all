@@ -2,189 +2,129 @@ package org.matrix.chromext.hook
 
 import android.app.AlertDialog
 import android.net.Uri
+import android.os.SystemClock
 import android.text.InputType
 import android.view.View
 import android.widget.EditText
-import java.lang.reflect.Modifier
-import java.util.concurrent.ConcurrentHashMap
+import java.net.URI
+import java.util.Locale
 import org.matrix.chromext.utils.Log
 import org.matrix.chromext.utils.hookMethod
-import org.matrix.chromext.utils.LogRecorder
-import org.matrix.chromext.BuildConfig
-import org.matrix.chromext.Chrome
-import android.os.SystemClock
-import android.os.Process
-import android.os.Build
-import android.app.Application
-import java.util.WeakHashMap
-import java.util.concurrent.atomic.AtomicLong
 
-/** WebUnlock 0.1.0: isolated read-only diagnostics and explicit external navigation. */
+/**
+ * Explicit, short-lived exception to Quark's CMS URL policy for a single requested URL.
+ * Only applies inside a network-enabled scan. Does not modify network scan responses,
+ * warning dialogs, global risk switches, TLS validation or the UC navigation callbacks.
+ */
 object WebUnlockExtension {
-  private val installed = ConcurrentHashMap.newKeySet<java.lang.reflect.Method>()
-  private val counts = ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>()
+  private data class Target(
+      val scheme: String, val host: String, val port: Int, val path: String, val query: String?)
+  private data class Retry(val target: Target, val expiresAt: Long)
 
-  private val serial = AtomicLong()
-  private val pid = Process.myPid()
-  private val session = "$pid-${SystemClock.elapsedRealtime()}"
-  private val processName = runCatching {
-    if (Build.VERSION.SDK_INT >= 28) Application.getProcessName() else "unknown"
-  }.getOrDefault("unknown")
-  @Volatile private var detail = false
-  private data class Navigation(val id: Long, val started: Long, var phase: String)
-  private data class Trace(val id: Long, val parent: Long?, val nav: Long?, val start: Long, val method: String)
-  private val pages = WeakHashMap<Any, Navigation>()
-  private val stack = ThreadLocal<ArrayDeque<Trace>>()
-  private val callbackNames = arrayOf("onPageStarted", "onPageFinished", "onPageCommitVisible",
-      "onReceivedError", "onReceivedHttpError", "shouldOverrideUrlLoading")
-  private fun diag(message: String) = Log.d("[WebUnlock] session=$session pid=$pid process=$processName $message")
-  private fun event(message: String) = Log.i("[WebEvent] session=$session pid=$pid process=$processName $message")
+  @Volatile private var retry: Retry? = null
+  @Volatile private var ready = false
+  private val scanScope = ThreadLocal<ArrayDeque<Boolean>>()
 
+  private fun target(value: String?): Target? = runCatching {
+    val uri = URI(value?.trim() ?: return null)
+    val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return null
+    val host = uri.host?.lowercase(Locale.ROOT) ?: return null
+    if (scheme !in setOf("http", "https") || uri.rawUserInfo != null ||
+        host.isBlank() || uri.port !in -1..65535) return null
+    val port = if (uri.port == -1) (if (scheme == "https") 443 else 80) else uri.port
+    Target(scheme, host, port, uri.rawPath.orEmpty().ifEmpty { "/" }, uri.rawQuery)
+  }.getOrNull()
+
+  @Synchronized
   fun install(loader: ClassLoader) {
-    val context = runCatching { Chrome.getContext() }.getOrNull()
-    detail = context?.let { LogRecorder.readWebDetailFromBrowser(it) } ?: false
-    val version = runCatching {
-      context?.let { it.packageManager.getPackageInfo(it.packageName, 0).versionName }
-    }.getOrNull() ?: "unknown"
-    val info = "session=$session pid=$pid process=$processName browser=$version module=${BuildConfig.VERSION_NAME} code=${BuildConfig.VERSION_CODE} build=${BuildConfig.BUILD_TYPE} detail=$detail"
-    Log.i("[WebUnlock] Starting read-only navigation diagnostics $info")
-    Log.i("[WebEvent] SESSION $info")
-    observe(loader, "com.ucpro.feature.urlsecurity.UrlScanManager", "i", "u", "p")
-    observe(loader, "com.ucpro.feature.webwindow.nezha.plugin.f0", "f")
-    observe(loader, "com.uc.webview.export.WebView", "loadUrl", "setWebViewClient")
-    observe(loader, "com.uc.webview.export.WebViewClient", *callbackNames)
-    observe(loader, "android.webkit.WebView", "loadUrl", "setWebViewClient")
-    observe(loader, "android.webkit.WebViewClient", *callbackNames)
-  }
-
-  private fun observe(loader: ClassLoader, name: String, vararg names: String) {
-    val type = runCatching { Class.forName(name, false, loader) }.getOrNull()
-    if (type == null) {
-      diag("Class unavailable: $name")
-      return
-    }
-    observeType(type, *names)
-  }
-
-  private fun observeType(type: Class<*>, vararg names: String) {
+    if (ready) return
     runCatching {
-      val methods = type.declaredMethods.filter {
-        it.name in names && !Modifier.isAbstract(it.modifiers) && !Modifier.isNative(it.modifiers)
-      }
-      methods.forEach { method ->
-        if (!installed.add(method)) return@forEach
-        val key = "${type.name}#${method.name}"
-        val label = method.name
-        runCatching {
-          method.hookMethod {
-            before { param ->
-              val calls = stack.get() ?: ArrayDeque<Trace>().also { stack.set(it) }
-              val parent = calls.lastOrNull()
-              val view = when {
-                label == "loadUrl" -> param.thisObject
-                label in callbackNames -> param.args.firstOrNull()
-                else -> null
-              }
-              val nav = synchronized(pages) {
-                if (view == null) null else {
-                  val old = pages[view]
-                  val newLoad = label == "loadUrl" && (parent == null || parent.nav != old?.id)
-                  val newStart = label == "onPageStarted" && (old == null || old.phase == "finished")
-                  if (old == null || newLoad || newStart) {
-                    Navigation(serial.incrementAndGet(), SystemClock.elapsedRealtime(), "pending").also { pages[view] = it }
-                  } else old
-                }
-              }
-              val trace = Trace(serial.incrementAndGet(), parent?.id, nav?.id ?: parent?.nav, SystemClock.elapsedRealtimeNanos(), label)
-              calls.addLast(trace)
-              if (label == "loadUrl" && nav != null && parent?.nav != nav.id)
-                event("NAV_REQUEST nav=${nav.id} call=${trace.id} view=${System.identityHashCode(view)}")
-            }
-            after { param ->
-              val calls = stack.get()
-              val trace = calls?.removeLastOrNull()
-              if (calls?.isEmpty() == true) stack.remove()
-              if (trace != null) {
-                val count = counts.computeIfAbsent(key) { java.util.concurrent.atomic.AtomicInteger() }.incrementAndGet()
-                val error = param.throwable
-                val result = param.result
-                val elapsed = (SystemClock.elapsedRealtimeNanos() - trace.start) / 1000
-                val status = if (error != null) "exception:${error.javaClass.simpleName}" else if (result is Boolean) result.toString() else "completed"
-                if (detail || count <= 10 || count % 100 == 0 || error != null) {
-                  diag("$key call=${trace.id} parent=${trace.parent ?: "-"} nav=${trace.nav ?: "-"} argc=${param.args.size} declared=${method.returnType.name} actual=${result?.javaClass?.name ?: "null"} result=$status elapsed_us=$elapsed count=$count")
-                }
-                if (label in callbackNames && calls?.any { it.method == label && it.nav == trace.nav } != true) {
-                  val view = param.args.firstOrNull()
-                  val nav = synchronized(pages) {
-                    val n = if (view != null) pages[view] else null
-                    if (label == "onPageStarted") n?.phase = "started"
-                    if (label == "onPageFinished") n?.phase = "finished"
-                    n
-                  }
-                  val age = nav?.let { SystemClock.elapsedRealtime() - it.started } ?: -1
-                  // Callback codes only; no URL, request data, error descriptions or response bodies.
-                  val code = if (label == "onReceivedError") {
-                    (param.args.getOrNull(1) as? Int) ?: (param.args.lastOrNull() as? android.webkit.WebResourceError)?.errorCode
-                  } else if (label == "onReceivedHttpError") {
-                    (param.args.lastOrNull() as? android.webkit.WebResourceResponse)?.statusCode
-                  } else null
-                  event("CALLBACK name=$label nav=${trace.nav ?: "-"} call=${trace.id} age_ms=$age code=${code ?: "unknown"} status=$status")
-                }
-                if (label == "loadUrl" && error != null) event("NAV_DISPATCH_ERROR nav=${trace.nav ?: "-"} call=${trace.id} status=$status")
-              }
-              if (label == "setWebViewClient" && param.throwable == null) {
-                var client: Class<*>? = param.args.firstOrNull()?.javaClass
-                while (client != null && client != Any::class.java) {
-                  observeType(client, *callbackNames)
-                  client = client.superclass
-                }
-              }
-            }
-          }
-          Log.i("[WebUnlock] Installed $key argc=${method.parameterCount} return=${method.returnType.name}")
-        }.onFailure {
-          installed.remove(method)
-          Log.w("[WebUnlock] Hook failed: $key ${it.javaClass.simpleName}")
+      // Signatures verified in Quark 10.15.0.1125 classes5.dex.
+      val manager = Class.forName("com.ucpro.feature.urlsecurity.UrlScanManager", false, loader)
+      val callback = Class.forName("com.ucpro.feature.urlsecurity.a", false, loader)
+      val policy = Class.forName("ha3.a", false, loader)
+      val scan = manager.getDeclaredMethod("u", String::class.java,
+          Boolean::class.javaPrimitiveType!!, Boolean::class.javaPrimitiveType!!, callback)
+      val cmsRules = policy.getDeclaredMethod("a")
+      check(scan.returnType == Void.TYPE && cmsRules.returnType == List::class.java)
+      scan.hookMethod {
+        before { param ->
+          val stack = scanScope.get() ?: ArrayDeque<Boolean>().also { scanScope.set(it) }
+          val chosen = retry
+          stack.addLast(ready && chosen != null &&
+              SystemClock.elapsedRealtime() < chosen.expiresAt &&
+              param.args.getOrNull(1) == true &&
+              target(param.args.firstOrNull() as? String) == chosen.target)
+        }
+        after {
+          val stack = scanScope.get()
+          stack?.removeLastOrNull()
+          if (stack?.isEmpty() == true) scanScope.remove()
         }
       }
-    }.onFailure { Log.w("[WebUnlock] Unable to inspect ${type.name}") }
-  }
-
-  private fun parseHttp(value: String): Uri? {
-    val uri = Uri.parse(value.trim())
-    return uri.takeIf {
-      (it.scheme.equals("https", true) || it.scheme.equals("http", true)) &&
-          !it.host.isNullOrEmpty() && it.userInfo == null
+      cmsRules.hookMethod {
+        after { param ->
+          if (ready && scanScope.get()?.lastOrNull() == true &&
+              param.throwable == null && param.result is List<*>) {
+            // Return a temporary empty list to this scan only. Never mutate the stored CMS list.
+            // Quark then proceeds through its own cache/network decision path.
+            param.result = emptyList<Any>()
+          }
+        }
+      }
+      ready = true
+    }.onFailure {
+      retry = null
+      Log.w("[WebUnlock] Native retry unavailable: ${it.javaClass.simpleName}")
     }
   }
 
   fun showDialog(view: View, currentUrl: String?) {
     val context = view.context
-    Log.i("[WebUnlock] Navigation diagnostic dialog opened")
     val input = EditText(context).apply {
       hint = "https://example.org"
       inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
       setSingleLine(true)
-      if (currentUrl != null && parseHttp(currentUrl) != null) setText(currentUrl)
+      if (target(currentUrl) != null) setText(currentUrl)
     }
     val dialog = AlertDialog.Builder(context)
-        .setTitle("WebUnlock · 独立网页访问")
-        .setMessage("填写要访问的原始 HTTP(S) 地址，使用系统 WebView 在夸克内部打开。不会修改原生 UC/U4 标签页的拦截结果；保留系统安全浏览和证书验证。")
+        .setTitle("WebUnlock · 网页访问")
+        .setMessage("填写确认可信的原始网址。原标签页重试仅暂时跳过该网址的 CMS 本地规则，保留后续风险检测；不会放行其他网址或重定向目标。")
         .setView(input)
         .setNegativeButton("取消", null)
-        .setPositiveButton("在夸克内打开", null)
+        .setNeutralButton("独立窗口", null)
+        .setPositiveButton("原标签页重试", null)
         .create()
     dialog.setOnShowListener {
       dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-        val uri = parseHttp(input.text.toString())
-        if (uri == null) {
-          input.error = "请输入有效的 HTTP(S) 网址"
+        val url = input.text.toString().trim()
+        val selected = target(url)
+        if (selected == null) {
+          input.error = "请输入有效的 HTTP(S) 原始网址"
+        } else if (!ready) {
+          input.error = "当前夸克版本不支持原标签页重试"
         } else {
-          runCatching { WebUnlockViewer.show(context, uri.toString()) }.onSuccess {
+          val chosen = Retry(selected, SystemClock.elapsedRealtime() + 120_000L)
+          retry = chosen
+          runCatching {
+            view.javaClass.getMethod("loadUrl", String::class.java).invoke(view, url)
+          }.onSuccess {
             dialog.dismiss()
           }.onFailure {
-            Log.w("[WebUnlock] In-app viewer unavailable: ${it.javaClass.simpleName}")
-            Log.toast(context, "无法打开独立网页窗口")
+            if (retry === chosen) retry = null
+            input.error = "原标签页重试失败"
+          }
+        }
+      }
+      dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+        val url = input.text.toString().trim()
+        if (target(url) == null) {
+          input.error = "请输入有效的 HTTP(S) 原始网址"
+        } else {
+          runCatching { WebUnlockViewer.show(context, Uri.parse(url).toString()) }.onSuccess {
+            dialog.dismiss()
+          }.onFailure {
+            input.error = "无法打开独立网页窗口"
           }
         }
       }
