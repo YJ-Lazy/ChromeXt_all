@@ -122,7 +122,7 @@ internal object EnhancementConfig {
         edit.putLong(REVISION + key, rev)
       }
     }
-    if (data.containsKey("scan")) edit.putLong("scan", data.getLong("scan"))
+    if (data.containsKey("scan")) edit.putLong("scan", maxOf(prefs.getLong("scan", 0), data.getLong("scan")))
     if (data.containsKey("status")) edit.putString("status", data.getString("status"))
     if (data.containsKey("heartbeat")) edit.putLong("heartbeat", data.getLong("heartbeat"))
     check(edit.commit())
@@ -150,9 +150,12 @@ internal object EnhancementConfig {
         val edits = pending(ctx)
         if (!edits.isEmpty) {
           call(ctx, "enhancement_write", edits)
+          val confirmed = call(ctx, "enhancement_read")
+          remember(ctx, confirmed)
           val clear = cache(ctx).edit()
           for (key in keys.keys) if (edits.containsKey(key)) clear.remove("pending:" + key).remove("pendingTime:" + key)
           check(clear.commit())
+          return@runCatching confirmed
         }
       }
       call(ctx, "enhancement_read")
@@ -196,21 +199,29 @@ internal object EnhancementConfig {
       refresh(ctx)
       return
     }
-    val result = runCatching { call(ctx, "enhancement_write", request) }
-    if (result.isSuccess) {
+    // Journal ordinary changes before IPC. Remove the journal only after a
+    // confirmed readback so a process death or a failed second call loses nothing.
+    val journal = cache(ctx).edit().putBoolean("initialized", true)
+    val timestamp = now()
+    for (key in keys.keys) if (request.containsKey(key) &&
+        (key != "restriction" || !request.getBoolean(key))) {
+      journal.putBoolean("pending:" + key, request.getBoolean(key))
+      journal.putLong("pendingTime:" + key, timestamp)
+      request.putLong(REVISION + key, timestamp)
+    }
+    check(journal.commit())
+    val confirmed = runCatching {
+      call(ctx, "enhancement_write", request)
+      call(ctx, "enhancement_read")
+    }.getOrNull()
+    if (confirmed != null) {
+      remember(ctx, confirmed)
       val edit = cache(ctx).edit()
       for (key in keys.keys) if (request.containsKey(key)) edit.remove("pending:" + key).remove("pendingTime:" + key)
       check(edit.commit())
-    } else {
-      // Ordinary features can be changed offline. Enabling the existing restriction
-      // override still requires the live, authoritative configuration service.
-      if (request.getBoolean("restriction", false)) throw IllegalStateException("Configuration service offline")
-      val edit = cache(ctx).edit().putBoolean("initialized", true)
-      for (key in keys.keys) if (request.containsKey(key)) {
-        edit.putBoolean("pending:" + key, request.getBoolean(key))
-        edit.putLong("pendingTime:" + key, now())
-      }
-      check(edit.commit())
+    } else if (request.getBoolean("restriction", false)) {
+      refresh(ctx)
+      throw IllegalStateException("Configuration service offline")
     }
     refresh(ctx)
   }
