@@ -25,6 +25,15 @@ object WebViewHook : BaseHook() {
 
   fun evaluateJavascript(code: String?, view: Any?) {
     val webView = (view ?: Chrome.getTab())
+    if (Chrome.packageName == "com.quark.browser" && webView is android.webkit.WebView) {
+      if (!code.isNullOrEmpty()) Handler(webView.context.mainLooper).post {
+        if (WebUnlockViewer.canEvaluate(webView)) {
+          runCatching { webView.evaluateJavascript(code, null) }
+              .onFailure { Log.ex(it, "[CX-VIEWER] callback evaluation failed") }
+        }
+      }
+      return
+    }
     if (code != null && code.length > 0 && webView != null) {
       val webSettings = webView.invokeMethod { name == "getSettings" }
       if (webSettings?.invokeMethod { name == "getJavaScriptEnabled" } == true)

@@ -44,6 +44,7 @@ object FloatingEntryHook : BaseHook() {
   private const val MENU_TEST = 4
   private const val MENU_WEB_MANAGE = 5
   private const val MENU_WEB_UNLOCK = 6
+  private const val MENU_INDEPENDENT = 7
 
   private val entries = WeakHashMap<Any, PopupWindow>()
 
@@ -393,9 +394,14 @@ object FloatingEntryHook : BaseHook() {
       isCheckable = true
       isChecked = WebUnlockExtension.isEnabled()
     }
+    menu.menu.add(0, MENU_INDEPENDENT, 6, "独立网页访问")
     menu.setOnMenuItemClickListener { item ->
       Log.i("Quark floating menu action clicked: ${item.title}; url=$safeUrl")
       when (item.itemId) {
+        MENU_INDEPENDENT -> {
+          WebUnlockViewer.prompt(webView.context, url)
+          true
+        }
         MENU_WEB_UNLOCK -> {
           val enabled = !WebUnlockExtension.isEnabled()
           WebUnlockExtension.setEnabled(webView.context, enabled)

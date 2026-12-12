@@ -37,6 +37,10 @@ object QuarkBridge {
 
   private fun evaluate(view: Any, code: String, result: (String?) -> Unit) {
     val task = Runnable {
+      if (view is android.webkit.WebView && !WebUnlockViewer.canEvaluate(view)) {
+        result(null)
+        return@Runnable
+      }
       var completed = false
       fun finish(value: String?) {
         if (completed) return
@@ -44,6 +48,9 @@ object QuarkBridge {
         runCatching { result(value) }.onFailure { Log.ex(it, "[CX-JS] result handler failed") }
       }
       runCatching {
+        if (view is android.webkit.WebView) {
+          view.evaluateJavascript(code) { raw -> finish(raw) }
+        } else {
         val method = findMethod(view.javaClass, true) {
           name == "evaluateJavascript" && parameterCount == 2 &&
               parameterTypes[0] == String::class.java && parameterTypes[1].isInterface &&
@@ -63,6 +70,7 @@ object QuarkBridge {
           }
         }
         method.invoke(view, code, callback)
+        }
         handler.postDelayed({
           if (!completed) {
             Log.w("[CX-JS] UC result callback timed out")
@@ -88,12 +96,16 @@ object QuarkBridge {
   private fun urlGuard(url: String): String =
       "if (location.href.split('#')[0] !== new URL(${JSONObject.quote(normalized(url))}, location.href).href.split('#')[0]) return null;"
 
-  fun pageStarted(view: Any, url: String) {
+  fun release(view: Any) {
+    pages.remove(view)
+  }
+
+  fun pageStarted(view: Any, url: String, prepareImmediately: Boolean = true) {
     val page = Page(url)
     pages[view] = page
     Chrome.updateTab(view)
     Log.d("[CX-WEBVIEW] start; view=${System.identityHashCode(view)}")
-    prepare(view, page)
+    if (prepareImmediately) prepare(view, page)
   }
 
   fun pageFinished(view: Any, url: String) {
