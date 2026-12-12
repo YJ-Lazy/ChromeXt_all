@@ -115,10 +115,11 @@ Windows 使用 `gradlew.bat`。构建及产物以 [GitHub Actions](https://githu
 原版文档中的安装及兼容性说明不代表本项目的支持承诺。
 
 
-## WebUnlock 网页访问工具（夸克）
+## WebUnlock 独立网页访问（夸克）
 
-集成 [WebUnlock 0.1.0](https://github.com/YJ-Lazy/WebUnlock) 的只读诊断与手动导航能力。夸克 CX 悬浮菜单 → 网页访问工具，可填写原始 HTTP(S) 地址并选择其他浏览器。模块日志使用 `[WebUnlock]` 标记，保留现有安全检测，不修改拦截结果；不记录网址参数。其他浏览器暂不启用该扩展。
+夸克 CX 悬浮菜单 → **独立网页访问** → 输入原始 HTTP(S) 地址。使用独立的 Android 系统 WebView 在夸克内显示网页，不自动改变原标签页导航。顶部「脚本」菜单提供脚本管理、安装当前脚本、Eruda 控制台、JavaScript 回调测试及刷新；点击地址可输入新网址。
 
+独立入口复用夸克的 ChromeXt 脚本数据库、启停与匹配规则、GM bootstrap、原生回调队列和 GM 数据存储。页面成功加载后注入，状态栏显示桥接与注入结果。证书校验、系统 Safe Browsing、混合内容限制保持开启。独立入口与原生 UC/U4 网页使用不同内核和 Cookie 容器；严格 document-start、子框架注入、多窗口及依赖 CDP 的 GM API 仍需专项验证。源码适配和 CI 编译不代表已完成真机验证。
 
 ### 夸克 CX 悬浮入口
 

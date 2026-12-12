@@ -41,12 +41,18 @@ internal object WebUnlockViewer {
 
   // UI-thread only. A view is eligible for bridge execution only after a successful
   // main-document load. Do not deliver late callbacks to a dismissed/error page.
-  private class Session(val dialog: Dialog, val previous: Any?) {
+  private class Session(val dialog: Dialog, val previous: Any?, val status: TextView) {
     var ready = false
+    var securityReady = false
   }
   private val sessions = WeakHashMap<WebView, Session>()
 
-  fun canEvaluate(view: WebView): Boolean = sessions[view]?.ready == true
+  fun canEvaluate(view: WebView): Boolean =
+      sessions[view]?.let { it.ready && it.securityReady } == true
+
+  fun reportBridge(view: Any, message: String) {
+    if (view is WebView && canEvaluate(view)) sessions[view]?.status?.text = message
+  }
 
   fun close(view: WebView): Boolean {
     val session = sessions[view] ?: return false
@@ -112,7 +118,7 @@ internal object WebUnlockViewer {
       setPadding(12, 8, 12, 8)
     }
     val web = WebView(dialog.context)
-    val session = Session(dialog, Chrome.getTab())
+    val session = Session(dialog, Chrome.getTab(), status)
     sessions[web] = session
     fun deactivate() {
       session.ready = false
@@ -131,7 +137,7 @@ internal object WebUnlockViewer {
     val back = Button(dialog.context).apply {
       text = "返回"
       isAllCaps = false
-      setOnClickListener { if (!closed && web.canGoBack()) web.goBack() else dialog.dismiss() }
+      setOnClickListener { if (!closed && session.securityReady && web.canGoBack()) web.goBack() else dialog.dismiss() }
     }
     val close = Button(dialog.context).apply {
       text = "关闭"
@@ -148,7 +154,7 @@ internal object WebUnlockViewer {
         popup.menu.add(0, 2, 1, "安装当前脚本").isEnabled = session.ready
         popup.menu.add(0, 3, 2, "开发者控制台").isEnabled = session.ready
         popup.menu.add(0, 4, 3, "JavaScript 执行测试").isEnabled = session.ready
-        popup.menu.add(0, 5, 4, "刷新网页")
+        popup.menu.add(0, 5, 4, "刷新网页").isEnabled = session.securityReady
         popup.setOnMenuItemClickListener { item ->
           if (closed) return@setOnMenuItemClickListener false
           when (item.itemId) {
@@ -156,7 +162,7 @@ internal object WebUnlockViewer {
             2 -> if (session.ready) web.url?.let { QuarkBridge.installCurrent(web, it) }
             3 -> if (session.ready) QuarkBridge.openEruda(web)
             4 -> if (session.ready) QuarkBridge.probe(web)
-            5 -> web.reload()
+            5 -> if (session.securityReady) web.reload()
             else -> return@setOnMenuItemClickListener false
           }
           true
@@ -165,8 +171,8 @@ internal object WebUnlockViewer {
       }
     }
     address.setOnClickListener {
-      if (!closed) promptUrl(dialog.context, web.url ?: url) { next ->
-        if (!closed) web.loadUrl(next)
+      if (!closed && session.securityReady) promptUrl(dialog.context, web.url ?: url) { next ->
+        if (!closed && session.securityReady) web.loadUrl(next)
       }
     }
     bar.addView(back)
@@ -201,13 +207,13 @@ internal object WebUnlockViewer {
       CookieManager.getInstance().setAcceptThirdPartyCookies(web, false)
       web.webViewClient = object : WebViewClient() {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-            !allowed(request.url.toString())
+            !session.securityReady || !allowed(request.url.toString())
         @Suppress("DEPRECATION")
-        override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean = !allowed(url)
+        override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean = !session.securityReady || !allowed(url)
         override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
           if (closed) return
           deactivate()
-          if (!allowed(url)) {
+          if (!session.securityReady || !allowed(url)) {
             view.stopLoading()
             terminalError = true
             status.text = "已拒绝非 HTTP(S) 或无效地址"
@@ -220,7 +226,7 @@ internal object WebUnlockViewer {
           QuarkBridge.pageStarted(view, url!!, prepareImmediately = false)
         }
         override fun onPageFinished(view: WebView, url: String?) {
-          if (closed || terminalError || !allowed(url) || view.url != url) return
+          if (closed || !session.securityReady || terminalError || !allowed(url) || view.url != url) return
           session.ready = true
           status.text = "页面加载完成 · 正在匹配 ChromeXt 脚本"
           QuarkBridge.pageFinished(view, url!!)
@@ -265,6 +271,7 @@ internal object WebUnlockViewer {
       // Fail closed if the device cannot initialize the independent security service.
       WebView.startSafeBrowsing(context.applicationContext) { ready ->
         if (!closed) {
+          session.securityReady = ready
           if (ready) web.loadUrl(url)
           else status.text = "系统安全浏览不可用，已停止加载"
         }
