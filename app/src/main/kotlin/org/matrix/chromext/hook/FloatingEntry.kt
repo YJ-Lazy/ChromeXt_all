@@ -43,7 +43,6 @@ object FloatingEntryHook : BaseHook() {
   private const val MENU_CONSOLE = 3
   private const val MENU_TEST = 4
   private const val MENU_WEB_MANAGE = 5
-  private const val MENU_WEB_UNLOCK = 6
   private const val MENU_INDEPENDENT = 7
   private const val MENU_ENHANCEMENT = 8
 
@@ -391,12 +390,8 @@ object FloatingEntryHook : BaseHook() {
     menu.menu.add(0, MENU_CONSOLE, 2, "开发者控制台")
     menu.menu.add(0, MENU_TEST, 3, "JavaScript 执行测试")
     menu.menu.add(0, MENU_WEB_MANAGE, 4, "网页脚本管理")
-    menu.menu.add(0, MENU_WEB_UNLOCK, 5, "绕过夸克网页限制").apply {
-      isCheckable = true
-      isChecked = WebUnlockExtension.isEnabled()
-    }
-    menu.menu.add(0, MENU_INDEPENDENT, 6, "独立网页访问")
-    menu.menu.add(0, MENU_ENHANCEMENT, 7, "浏览器增强与适配")
+    menu.menu.add(0, MENU_INDEPENDENT, 5, "独立网页访问")
+    menu.menu.add(0, MENU_ENHANCEMENT, 6, "浏览器增强与适配")
     menu.setOnMenuItemClickListener { item ->
       Log.i("Quark floating menu action clicked: ${item.title}; url=$safeUrl")
       when (item.itemId) {
@@ -404,7 +399,7 @@ object FloatingEntryHook : BaseHook() {
           WebUnlockViewer.prompt(webView.context, url)
           true
         }
-        MENU_WEB_UNLOCK, MENU_ENHANCEMENT -> {
+        MENU_ENHANCEMENT -> {
           EnhancementConfig.show(webView.context)
           true
         }

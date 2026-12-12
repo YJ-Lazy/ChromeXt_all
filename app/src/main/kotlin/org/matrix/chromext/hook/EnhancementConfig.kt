@@ -17,65 +17,210 @@ internal object EnhancementConfig {
       "download" to "下载增强",
       "performance" to "启动性能诊断")
   private val endpoint = Uri.parse("content://org.matrix.chromext.diagnostics")
-  private const val PREF = "browser_enhancement_v1"
+  private val fallback = Uri.parse("content://org.matrix.chromext.scriptpolicy")
+  internal const val PREF = "browser_enhancement_v1"
+  internal const val REMOTE = "scripthub_enhancement_v1"
+  private const val CACHE = "scripthub_enhancement_cache_v1"
   private const val APP = "org.matrix.chromext"
   private const val QUARK = "com.quark.browser"
+  private const val REVISION = "revision:"
 
   @Volatile private var flags = emptyMap<String, Boolean>()
+  @Volatile private var source = "未读取"
+  @Volatile private var lastError = ""
   fun enabled(key: String) = flags[key] == true
   fun snapshot() = flags.toMap()
   private fun local(ctx: Context) = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+  private fun cache(ctx: Context) = ctx.getSharedPreferences(CACHE, Context.MODE_PRIVATE)
+  private fun now() = System.currentTimeMillis()
+
+  @Synchronized
   fun provider(ctx: Context, caller: String, method: String, request: Bundle?): Bundle {
     require(caller == APP || caller == QUARK)
     val prefs = local(ctx)
     return when (method) {
       "enhancement_read" -> Bundle().apply {
-        for (key in keys.keys) putBoolean(key, prefs.getBoolean(key, false))
+        for (key in keys.keys) {
+          putBoolean(key, prefs.getBoolean(key, false))
+          putLong(REVISION + key, prefs.getLong(REVISION + key, 0))
+        }
         putLong("scan", prefs.getLong("scan", 0))
         putString("status", prefs.getString("status", "尚未收到夸克运行状态"))
         putLong("heartbeat", prefs.getLong("heartbeat", 0))
       }
       "enhancement_write" -> {
         val edit = prefs.edit()
-        for (key in keys.keys) if (request?.containsKey(key) == true)
-          edit.putBoolean(key, request.getBoolean(key))
+        for (key in keys.keys) if (request?.containsKey(key) == true) {
+          val previous = prefs.getLong(REVISION + key, 0)
+          val submitted = request.getLong(REVISION + key, 0)
+          // An offline edit may not overwrite a newer change from the module app.
+          if (submitted == 0L || submitted >= previous) {
+            edit.putBoolean(key, request.getBoolean(key))
+            edit.putLong(REVISION + key, maxOf(now(), previous + 1))
+          }
+        }
         check(edit.commit())
         Bundle.EMPTY
       }
       "enhancement_scan" -> {
-        check(prefs.edit().putLong("scan", System.currentTimeMillis()).commit())
+        check(prefs.edit().putLong("scan", now()).commit())
         Bundle.EMPTY
       }
       "enhancement_status" -> {
         require(caller == QUARK)
         val status = request?.getString("status").orEmpty().take(8192)
-        prefs.edit().putString("status", status).putLong("heartbeat", System.currentTimeMillis()).apply()
+        prefs.edit().putString("status", status).putLong("heartbeat", now()).apply()
         Bundle.EMPTY
       }
       else -> error("Unknown enhancement operation")
     }
   }
 
-  private fun call(ctx: Context, operation: String, request: Bundle? = null): Bundle =
-      if (ctx.packageName == APP) provider(ctx, APP, operation, request)
-      else requireNotNull(ctx.contentResolver.call(endpoint, operation, null, request))
-
-  fun read(ctx: Context): Bundle = call(ctx, "enhancement_read")
-  fun refresh(ctx: Context): Bundle? = runCatching {
-    read(ctx).also { data ->
-      flags = keys.keys.associateWith { data.getBoolean(it, false) }
+  private fun call(ctx: Context, operation: String, request: Bundle? = null): Bundle {
+    if (ctx.packageName == APP) return provider(ctx, APP, operation, request)
+    val resolver = ctx.contentResolver
+    val primary = resolver.acquireUnstableContentProviderClient(endpoint)
+    val client = primary ?: requireNotNull(resolver.acquireUnstableContentProviderClient(fallback)) {
+      "Enhancement provider unavailable"
     }
-  }.onFailure {
-    // Fail closed: unavailable config cannot keep a restriction override active.
-    flags = emptyMap()
-  }.getOrNull()
+    try { return requireNotNull(client.call(operation, null, request)) }
+    finally { client.close() }
+  }
+
+  // App -> browser shared preferences are owned by LSPosed, independent of Android
+  // provider visibility and the module application's lifetime.
+  private fun shared(): Bundle? {
+    val module = org.matrix.chromext.utils.ModernHookRuntime.module ?: return null
+    val prefs = module.getRemotePreferences(REMOTE)
+    if (prefs.getInt("schema", 0) != 1) return null
+    return Bundle().apply {
+      for (key in keys.keys) {
+        putBoolean(key, prefs.getBoolean(key, false))
+        putLong(REVISION + key, prefs.getLong(REVISION + key, 0))
+      }
+      putLong("scan", prefs.getLong("scan", 0))
+    }
+  }
+
+  private fun pending(ctx: Context): Bundle {
+    val prefs = cache(ctx)
+    return Bundle().apply {
+      for (key in keys.keys) if (prefs.contains("pending:" + key)) {
+        putBoolean(key, prefs.getBoolean("pending:" + key, false))
+        putLong(REVISION + key, prefs.getLong("pendingTime:" + key, 0))
+      }
+    }
+  }
+  private fun remember(ctx: Context, data: Bundle) {
+    if (ctx.packageName != QUARK) return
+    val prefs = cache(ctx)
+    val edit = prefs.edit().putBoolean("initialized", true)
+    for (key in keys.keys) {
+      val rev = data.getLong(REVISION + key, 0)
+      if (rev >= prefs.getLong(REVISION + key, 0)) {
+        edit.putBoolean(key, data.getBoolean(key, false))
+        edit.putLong(REVISION + key, rev)
+      }
+    }
+    if (data.containsKey("scan")) edit.putLong("scan", data.getLong("scan"))
+    if (data.containsKey("status")) edit.putString("status", data.getString("status"))
+    if (data.containsKey("heartbeat")) edit.putLong("heartbeat", data.getLong("heartbeat"))
+    check(edit.commit())
+  }
+  private fun cached(ctx: Context): Bundle {
+    val prefs = cache(ctx)
+    return Bundle().apply {
+      for (key in keys.keys) {
+        putBoolean(key, prefs.getBoolean(key, false))
+        putLong(REVISION + key, prefs.getLong(REVISION + key, 0))
+        if (prefs.contains("pending:" + key) && prefs.getLong("pendingTime:" + key, 0) >= getLong(REVISION + key)) {
+          putBoolean(key, prefs.getBoolean("pending:" + key, false))
+        }
+      }
+      putLong("scan", prefs.getLong("scan", 0))
+      putString("status", prefs.getString("status", "尚未收到夸克运行状态"))
+      putLong("heartbeat", prefs.getLong("heartbeat", 0))
+    }
+  }
+
+  @Synchronized
+  fun refresh(ctx: Context): Bundle? {
+    val direct = runCatching {
+      if (ctx.packageName == QUARK) {
+        val edits = pending(ctx)
+        if (!edits.isEmpty) {
+          call(ctx, "enhancement_write", edits)
+          val clear = cache(ctx).edit()
+          for (key in keys.keys) if (edits.containsKey(key)) clear.remove("pending:" + key).remove("pendingTime:" + key)
+          check(clear.commit())
+        }
+      }
+      call(ctx, "enhancement_read")
+    }.onFailure { lastError = it.javaClass.simpleName }.getOrNull()
+    val data = if (direct != null) {
+      source = "模块配置服务"
+      remember(ctx, direct)
+      direct
+    } else if (ctx.packageName == QUARK) {
+      val remote = runCatching { shared() }.getOrNull()
+      if (remote != null) remember(ctx, remote)
+      source = if (remote != null) "LSPosed 共享配置（写入待同步）" else "本地缓存（配置服务离线）"
+      cached(ctx)
+    } else {
+      flags = emptyMap()
+      return null
+    }
+    flags = keys.keys.associateWith { key ->
+      // A cached security override is not an authorization to suppress a live check.
+      data.getBoolean(key, false) && (key != "restriction" || direct != null)
+    }
+    return data.apply {
+      putString("source", source)
+      putString("error", if (direct == null) lastError else "")
+      putBoolean("pending", ctx.packageName == QUARK && !pending(ctx).isEmpty)
+      putBoolean("restrictionEffective", flags["restriction"] == true)
+      putBoolean("online", direct != null)
+    }
+  }
+
+  @Synchronized
   fun set(ctx: Context, key: String, value: Boolean) {
     require(key in keys)
-    call(ctx, "enhancement_write", Bundle().apply { putBoolean(key, value) })
+    write(ctx, Bundle().apply { putBoolean(key, value) })
+  }
+  @Synchronized
+  private fun write(ctx: Context, request: Bundle) {
+    if (ctx.packageName == APP) {
+      call(ctx, "enhancement_write", request)
+      org.matrix.chromext.PolicyPublisher.request()
+      refresh(ctx)
+      return
+    }
+    val result = runCatching { call(ctx, "enhancement_write", request) }
+    if (result.isSuccess) {
+      val edit = cache(ctx).edit()
+      for (key in keys.keys) if (request.containsKey(key)) edit.remove("pending:" + key).remove("pendingTime:" + key)
+      check(edit.commit())
+    } else {
+      // Ordinary features can be changed offline. Enabling the existing restriction
+      // override still requires the live, authoritative configuration service.
+      if (request.getBoolean("restriction", false)) throw IllegalStateException("Configuration service offline")
+      val edit = cache(ctx).edit().putBoolean("initialized", true)
+      for (key in keys.keys) if (request.containsKey(key)) {
+        edit.putBoolean("pending:" + key, request.getBoolean(key))
+        edit.putLong("pendingTime:" + key, now())
+      }
+      check(edit.commit())
+    }
     refresh(ctx)
   }
+
   fun publish(ctx: Context, status: String) {
-    runCatching { call(ctx, "enhancement_status", Bundle().apply { putString("status", status) }) }
+    if (ctx.packageName == QUARK) runCatching {
+      // Always retain the host's own status for the in-browser settings screen.
+      cache(ctx).edit().putString("status", status.take(8192)).putLong("heartbeat", now()).apply()
+      call(ctx, "enhancement_status", Bundle().apply { putString("status", status) })
+    }
   }
   fun show(ctx: Context) {
     val scroll = ScrollView(ctx)
@@ -93,20 +238,30 @@ internal object EnhancementConfig {
       return (if (recent) "夸克运行中" else "夸克未报告近期心跳（以下为上次状态）") + "\n" +
           (data.getString("status") ?: "暂无状态")
     }
-    val status = TextView(ctx).apply { text = "适配状态\n" + report(state) }
+    val status = TextView(ctx)
     body.addView(status)
-    fun reload() {
-      val data = refresh(ctx)
-      status.text = "适配状态\n" + report(data)
+    val toggles = linkedMapOf<String, Switch>()
+    fun render(data: Bundle?) {
+      status.text = if (data == null) "配置读取失败，请重试" else
+          "配置来源：" + data.getString("source") +
+              (if (data.getBoolean("pending")) " · 有待同步的修改" else "") +
+              (if (data.getString("error").isNullOrEmpty()) "" else "\n服务状态：" + data.getString("error"))
+      for ((key, toggle) in toggles) {
+        toggle.isChecked = data?.getBoolean(key, false) == true
+        toggle.isEnabled = data != null && (key != "restriction" || data.getBoolean("online") || toggle.isChecked)
+      }
+      if (data?.getBoolean("restriction") == true && !data.getBoolean("restrictionEffective"))
+        status.append("\n网址限制开关已保存，但配置服务离线，当前未生效。")
     }
+    fun reload() { render(refresh(ctx)) }
+    render(state)
     fun save(key: String, checked: Boolean) = runCatching {
       set(ctx, key, checked)
-      if (ctx.packageName == QUARK && key == "restriction") WebUnlockExtension.applySetting(checked)
+      if (ctx.packageName == QUARK && key == "restriction") WebUnlockExtension.applySetting(enabled(key))
       true
     }.getOrElse { Log.toast(ctx, "配置保存失败"); false }
-    val toggles = linkedMapOf<String, Switch>()
     for ((key, title) in keys) {
-      val toggle = Switch(ctx).apply { text = title; isChecked = enabled(key); isEnabled = state != null }
+      val toggle = Switch(ctx).apply { text = title; isChecked = state?.getBoolean(key) == true }
       toggles[key] = toggle
       body.addView(toggle)
       toggle.setOnClickListener {
@@ -116,8 +271,8 @@ internal object EnhancementConfig {
           AlertDialog.Builder(ctx).setTitle("确认开启网址限制绕过？")
               .setMessage("实验性功能可能降低夸克自身的风险提示。仅用于你信任的网站。关闭后恢复模块对原生检测的干预；建议重新加载网页或重启夸克。系统安全浏览及 TLS 证书验证不由本开关关闭。")
               .setNegativeButton("取消", null)
-              .setPositiveButton("开启") { _, _ -> toggle.isChecked = save(key, true) }.show()
-        } else if (!save(key, value)) toggle.isChecked = !value
+              .setPositiveButton("开启") { _, _ -> save(key, true); reload() }.show()
+        } else { save(key, value); reload() }
       }
     }
     fun button(title: String, run: () -> Unit) {
@@ -129,7 +284,12 @@ internal object EnhancementConfig {
     body.addView(TextView(ctx).apply {
       text = "新增增强默认关闭。重新扫描需要夸克运行；开启网页推广过滤或下载增强后建议强制停止并重新打开夸克，以捕获首次注册的回调。已加载网页、已显示弹窗或下载任务不自动恢复。"
     })
-    button("刷新运行状态") { reload() }
+    render(state)
+    button("刷新配置") { reload() }
+    button("查看适配状态") {
+      val data = refresh(ctx)
+      AlertDialog.Builder(ctx).setTitle("适配与运行状态").setMessage(report(data)).setPositiveButton("完成", null).show()
+    }
     button("重新扫描适配目标") { call(ctx, "enhancement_scan"); Log.toast(ctx, "已请求扫描，请打开夸克"); reload() }
     val clipboard = ctx.getSystemService(android.content.ClipboardManager::class.java)
     button("复制增强配置") {
@@ -153,7 +313,7 @@ internal object EnhancementConfig {
                 // A backup must not silently enable the restriction override.
                 data.putBoolean(key, if (key == "restriction") false else value)
               }
-              call(ctx, "enhancement_write", data); refresh(ctx)
+              write(ctx, data); refresh(ctx)
               for ((key, toggle) in toggles) toggle.isChecked = enabled(key)
               if (ctx.packageName == QUARK) WebUnlockExtension.applySetting(false)
               reload()
@@ -162,7 +322,7 @@ internal object EnhancementConfig {
           }.show()
     }
     button("关闭全部增强") {
-      call(ctx, "enhancement_write", Bundle().apply { for (key in keys.keys) putBoolean(key, false) })
+      write(ctx, Bundle().apply { for (key in keys.keys) putBoolean(key, false) })
       refresh(ctx)
       if (ctx.packageName == QUARK) WebUnlockExtension.applySetting(false)
       for (toggle in toggles.values) toggle.isChecked = false

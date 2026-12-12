@@ -15,6 +15,7 @@ class DiagnosticsProvider : ContentProvider() {
     val ctx = context ?: return false
     val packages = ctx.packageManager.getPackagesForUid(Binder.getCallingUid()).orEmpty()
     val pkg = callingPackage ?: return false
+    if (pkg in packages && (pkg == "com.quark.browser" || pkg == ctx.packageName)) return true
     val allowed = ctx.resources.getStringArray(R.array.xposedscope).toSet() +
       ctx.packageManager.queryIntentActivities(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse("https://example.com")).addCategory(android.content.Intent.CATEGORY_BROWSABLE),0).map { it.activityInfo.packageName }
     return pkg in packages && (pkg in allowed || pkg == ctx.packageName)
