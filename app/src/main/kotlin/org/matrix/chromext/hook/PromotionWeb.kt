@@ -26,7 +26,7 @@ internal object PromotionWeb {
           val original = call.result as? String ?: return@hookAfter
           if (!original.contains("__cxPromotionV1")) {
             call.result = "<script>" + script + "</script>" + original
-            EnhancementRuntime.hit("网页推广弹窗")
+            Log.i("[CX-ENHANCE] 推广页面注入已尝试（不代表前端规则命中）")
           }
         } }
       }.onFailure { Log.w("[CX-ENHANCE] popup provider unavailable") }

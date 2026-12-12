@@ -9,6 +9,8 @@ import android.webkit.URLUtil
 import java.lang.ref.WeakReference
 import java.lang.reflect.Executable
 import java.lang.reflect.Proxy
+import java.lang.reflect.InvocationHandler
+import java.lang.reflect.Method
 import org.matrix.chromext.utils.*
 
 /** Explicit user choice for normal public HTTP(S) downloads, preserving the native callback. */
@@ -37,6 +39,27 @@ internal object EnhancedDownloads {
           }.show()
         }.setNegativeButton("取消", null).show()
   }
+  private class DownloadCallback(private val original: Any, private val callback: Method, owner: android.view.View) : InvocationHandler {
+    private val weak = WeakReference(owner)
+    override fun invoke(proxy: Any, method: Method, arguments: Array<out Any?>?): Any? {
+      val args = arguments ?: emptyArray<Any?>()
+      if (method != callback || !EnhancementConfig.enabled("download"))
+        return method.invoke(original, *args)
+      val target = weak.get()
+      val url = args.getOrNull(0) as? String
+      if (target == null || url == null || !safe(url) || !target.isAttachedToWindow)
+        return method.invoke(original, *args)
+      val forward = { callback.invoke(original, *args); Unit }
+      if (!target.post {
+        runCatching {
+          if (EnhancementConfig.enabled("download")) choose(target.context, url, args.getOrNull(2) as? String, args.getOrNull(3) as? String, forward)
+          else forward()
+        }.onFailure { runCatching { forward() } }
+      }) return method.invoke(original, *args)
+      return null
+    }
+  }
+
   fun install(loader: ClassLoader, register: (Executable, () -> Unhook) -> Unit) {
     val view = Class.forName("com.uc.webview.export.WebView", false, loader)
     val setter = view.methods.single { it.name == "setDownloadListener" && it.parameterCount == 1 && it.parameterTypes[0].isInterface }
@@ -47,22 +70,11 @@ internal object EnhancedDownloads {
       if (!EnhancementConfig.enabled("download")) return@hookBefore
       val original = p.args.getOrNull(0) ?: return@hookBefore
       val owner = p.thisObject as? android.view.View ?: return@hookBefore
-      val weak = WeakReference(owner)
-      p.args[0] = Proxy.newProxyInstance(listener.classLoader, arrayOf(listener)) { _, method, arguments ->
-        val args = arguments ?: emptyArray<Any?>()
-        if (method != callback || !EnhancementConfig.enabled("download"))
-          return@newProxyInstance method.invoke(original, *args)
-        val target = weak.get()
-        val url = args.getOrNull(0) as? String
-        if (target == null || url == null || !safe(url) || !target.isAttachedToWindow)
-          return@newProxyInstance method.invoke(original, *args)
-        val forward = { callback.invoke(original, *args); Unit }
-        target.post {
-          runCatching { choose(target.context, url, args.getOrNull(2) as? String, args.getOrNull(3) as? String, forward) }
-              .onFailure { runCatching { forward() } }
-        }
-        null
-      }
+      if (Proxy.isProxyClass(original.javaClass) &&
+          runCatching { Proxy.getInvocationHandler(original) is DownloadCallback }.getOrDefault(false)) return@hookBefore
+      p.args[0] = Proxy.newProxyInstance(listener.classLoader, arrayOf(listener),
+          DownloadCallback(original, callback, owner))
+
     } }
   }
 }

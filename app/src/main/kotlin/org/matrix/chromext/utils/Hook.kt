@@ -23,10 +23,12 @@ object ModernHookRuntime {
         .intercept { chain ->
           val param = HookParam(executable, chain.thisObject, chain.args.toTypedArray())
           if (before != null) {
+            val originalArgs = param.args.copyOf()
             try {
               before(param)
             } catch (thr: Throwable) {
               Log.ex(thr, "[CX-ERROR] before ${param.method}")
+              param.args = originalArgs
               param.complete(null, null)
             }
           }

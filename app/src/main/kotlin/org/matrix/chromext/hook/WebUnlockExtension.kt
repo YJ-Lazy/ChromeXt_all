@@ -17,14 +17,14 @@ import org.matrix.chromext.utils.hookMethod
  * persisted switch. No network transport, certificate or TLS validation is changed.
  */
 object WebUnlockExtension {
-  private const val PREFS_NAME = "ChromeXt"
-  private const val PREF_BYPASS = "quark_url_restriction_bypass"
-
   private val smartProtectPreferences = setOf(
       "enable_intercept_scheme",
       "setting_convenient_browsing_assistant"
   )
   private val loggedHits = ConcurrentHashMap.newKeySet<String>()
+  private val installedLabels = ConcurrentHashMap.newKeySet<String>()
+  private val unavailableLabels = ConcurrentHashMap.newKeySet<String>()
+  internal fun diagnosticStatus(): String = "已安装 " + installedLabels.size + " / 未定位 " + unavailableLabels.size + " / 本次开关命中 " + loggedHits.size + "（签名层）"
 
   @Volatile private var ready = false
   @Volatile private var bypassEnabled = false
@@ -80,8 +80,10 @@ object WebUnlockExtension {
           logHitOnce(label)
         }
       }
+      installedLabels.add(label)
       Log.i("[WebUnlock] hook installed: $label")
     }.onFailure {
+      unavailableLabels.add(label)
       Log.w("[WebUnlock] hook unavailable: $label")
     }
   }
@@ -273,9 +275,7 @@ object WebUnlockExtension {
     if (uri.host?.lowercase(Locale.ROOT) != "b.quark.cn") return false
     val path = uri.path.orEmpty()
     return path == "/apps/qknativeh5/routes/error" ||
-        path == "/apps/LLzZIUmEK/routes/home" ||
-        (path.startsWith("/apps/") &&
-            (path.contains("/routes/error") || path.contains("/routes/home")))
+        path == "/apps/LLzZIUmEK/routes/home"
   }
 
   fun shouldCancelBlockPageNavigation(value: Any?): Boolean =

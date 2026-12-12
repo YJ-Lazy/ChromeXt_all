@@ -40,12 +40,14 @@ internal object EnhancementRuntime {
 
   private class Group {
     private val handles = LinkedHashMap<Executable, Unhook>()
+    private var closed = false
     @Synchronized fun add(member: Executable, install: () -> Unhook) {
-      if (handles.containsKey(member)) return
+      if (closed || handles.containsKey(member)) return
       member.isAccessible = true
       handles[member] = install()
     }
     @Synchronized fun close() {
+      closed = true
       for (handle in handles.values.toList().asReversed()) runCatching { handle.unhook() }
       handles.clear()
     }
@@ -83,12 +85,21 @@ internal object EnhancementRuntime {
     started = true
     app = application
     install("原生设置入口") { group -> nativeSettings(application.classLoader, group) }
+    // Register non-DEX lifecycle hooks early for already-enabled features.
+    if (EnhancementConfig.enabled("web")) install("网页推广弹窗") { group ->
+      PromotionWeb.install(application.classLoader) { member, setup -> group.add(member, setup) }
+    }
+    if (EnhancementConfig.enabled("download")) install("下载增强") { group ->
+      EnhancedDownloads.install(application.classLoader) { member, setup -> group.add(member, setup) }
+    }
+    if (EnhancementConfig.enabled("performance")) monitor()
     // Keep DEX scanning off Application.attach and the UI thread.
     worker.scheduleWithFixedDelay({
       runCatching {
         val config = EnhancementConfig.refresh(application)
         WebUnlockExtension.applySetting(EnhancementConfig.enabled("restriction"))
         states["网址限制开关"] = if (WebUnlockExtension.isEnabled()) "已开启（不代表全部检测路径命中）" else "已恢复原生检测"
+        states["网址检测诊断"] = WebUnlockExtension.diagnosticStatus()
         if (config != null) {
           val force = config.getLong("scan") > lastScan
           lastScan = config.getLong("scan")
@@ -131,9 +142,41 @@ internal object EnhancementRuntime {
     if (EnhancementConfig.enabled("download")) install("下载增强") { group ->
       EnhancedDownloads.install(loader) { member, setup -> group.add(member, setup) }
     } else remove("下载增强")
+    if (force) {
+      structuralScan(loader)
+      remove("原生设置入口")
+      install("原生设置入口") { group -> nativeSettings(loader, group) }
+    }
     if (force && !EnhancementConfig.enabled("cms")) {
       states["DexKit 扫描"] = runCatching { resolveCms(context, loader); "CMS 定位通过（仅扫描）" }
           .getOrElse { "CMS 未适配：" + it.javaClass.simpleName }
+    }
+  }
+
+  // Read-only contract verification also works when all optional switches are disabled.
+  private fun structuralScan(loader: ClassLoader) {
+    fun checkTarget(name: String, block: () -> Boolean) {
+      states["扫描 · " + name] = runCatching { if (block()) "签名校验通过" else "签名不匹配" }
+          .getOrElse { "未定位：" + it.javaClass.simpleName }
+    }
+    checkTarget("夸克设置") {
+      ScrollView::class.java.isAssignableFrom(Class.forName("com.ucpro.feature.setting.view.settingview.MainSettingView", false, loader))
+    }
+    checkTarget("UC/U4 网页") {
+      val type = Class.forName("com.uc.webview.export.WebView", false, loader)
+      type.methods.any { it.name == "loadUrl" && it.parameterTypes.contentEquals(arrayOf(String::class.java)) } &&
+          type.methods.any { it.name == "evaluateJavascript" && it.parameterCount == 2 }
+    }
+    checkTarget("推广注入接口") {
+      val ext = Class.forName("com.uc.webview.export.extension.UCExtension", false, loader)
+      ext.methods.any { it.name == "setInjectJSProvider" && it.parameterCount == 2 }
+    }
+    checkTarget("下载接口") {
+      val type = Class.forName("com.uc.webview.export.WebView", false, loader)
+      type.methods.any { it.name == "setDownloadListener" && it.parameterCount == 1 &&
+          it.parameterTypes[0].isInterface && it.parameterTypes[0].methods.any { callback ->
+            callback.name == "onDownloadStart" && callback.parameterCount == 5
+          } }
     }
   }
 
@@ -258,14 +301,15 @@ internal object EnhancementRuntime {
     if (removed == 0) raw else root.toString()
   }.getOrDefault(raw)
 
+  private val monitoring = java.util.concurrent.atomic.AtomicBoolean(false)
   private fun monitor() {
+    if (!monitoring.compareAndSet(false, true)) return
     val start = SystemClock.elapsedRealtime()
-    var pending = false
     var last = start
     main.post(object : Runnable {
       override fun run() {
         val now = SystemClock.elapsedRealtime()
-        if (now - start > 20000 || !EnhancementConfig.enabled("performance")) return
+        if (now - start > 20000 || !EnhancementConfig.enabled("performance")) { monitoring.set(false); return }
         val delay = now - last
         if (delay >= 1000) Log.w("[CX-ENHANCE] main thread delayMs=" + delay)
         last = now

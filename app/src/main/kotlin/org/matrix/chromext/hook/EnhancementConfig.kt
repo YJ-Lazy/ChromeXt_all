@@ -4,7 +4,6 @@ import android.app.AlertDialog
 import android.content.Context
 import android.net.Uri
 import android.os.Bundle
-import android.os.SystemClock
 import android.widget.*
 import org.json.JSONObject
 import org.matrix.chromext.utils.Log
@@ -87,11 +86,18 @@ internal object EnhancementConfig {
     }
     scroll.addView(body)
     val state = refresh(ctx)
-    val status = TextView(ctx).apply { text = "适配状态\n" + (state?.getString("status") ?: "配置服务不可用") }
+    fun report(data: Bundle?): String {
+      if (data == null) return "配置服务不可用"
+      val time = data.getLong("heartbeat")
+      val recent = time > 0 && System.currentTimeMillis() - time in 0..12000
+      return (if (recent) "夸克运行中" else "夸克未报告近期心跳（以下为上次状态）") + "\n" +
+          (data.getString("status") ?: "暂无状态")
+    }
+    val status = TextView(ctx).apply { text = "适配状态\n" + report(state) }
     body.addView(status)
     fun reload() {
       val data = refresh(ctx)
-      status.text = "适配状态\n" + (data?.getString("status") ?: "配置服务不可用")
+      status.text = "适配状态\n" + report(data)
     }
     fun save(key: String, checked: Boolean) = runCatching {
       set(ctx, key, checked)
@@ -121,7 +127,7 @@ internal object EnhancementConfig {
       })
     }
     body.addView(TextView(ctx).apply {
-      text = "新增增强默认关闭。重新扫描需要夸克运行；已加载网页、已显示弹窗或下载任务不自动恢复。"
+      text = "新增增强默认关闭。重新扫描需要夸克运行；开启网页推广过滤或下载增强后建议强制停止并重新打开夸克，以捕获首次注册的回调。已加载网页、已显示弹窗或下载任务不自动恢复。"
     })
     button("刷新运行状态") { reload() }
     button("重新扫描适配目标") { call(ctx, "enhancement_scan"); Log.toast(ctx, "已请求扫描，请打开夸克"); reload() }
