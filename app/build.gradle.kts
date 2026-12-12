@@ -8,7 +8,7 @@ android {
     applicationId = "org.matrix.chromext"
     minSdk = 26
     targetSdk = 35
-    versionCode = 29
+    versionCode = 30
     versionName = "4.2"
   }
 
@@ -44,6 +44,7 @@ android {
 
 dependencies {
   implementation("androidx.annotation:annotation:1.9.1")
+  implementation("org.luckypray:dexkit:2.3.1")
   compileOnly("io.github.libxposed:api:102.0.0")
   implementation("io.github.libxposed:service:102.0.0")
 }

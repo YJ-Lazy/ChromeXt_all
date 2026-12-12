@@ -27,14 +27,19 @@ object WebUnlockExtension {
   private val loggedHits = ConcurrentHashMap.newKeySet<String>()
 
   @Volatile private var ready = false
-  @Volatile private var bypassEnabled = true
+  @Volatile private var bypassEnabled = false
 
   fun isEnabled(): Boolean = bypassEnabled
 
   fun setEnabled(context: Context, enabled: Boolean) {
+    EnhancementConfig.set(context, "restriction", enabled)
+    applySetting(enabled)
+  }
+
+  internal fun applySetting(enabled: Boolean) {
+    if (bypassEnabled == enabled) return
     bypassEnabled = enabled
-    context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        .edit().putBoolean(PREF_BYPASS, enabled).apply()
+    loggedHits.clear()
     Log.i("[WebUnlock] URL restriction bypass enabled=$enabled")
   }
 
@@ -374,10 +379,7 @@ object WebUnlockExtension {
   @Synchronized
   fun install(loader: ClassLoader, context: Context) {
     if (ready) return
-    bypassEnabled = runCatching {
-      context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-          .getBoolean(PREF_BYPASS, true)
-    }.getOrDefault(true)
+    bypassEnabled = EnhancementConfig.enabled("restriction")
 
     installUrlScanManager(loader)
     installSmartProtectHooks(loader)

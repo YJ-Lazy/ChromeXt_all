@@ -15,6 +15,7 @@ object LogRecorder {
   @Volatile private var browserContext: Context? = null
   private val lock = Any()
   private val pending = ArrayDeque<Pair<String,String>>()
+  private val repeated = LinkedHashMap<String, Long>()
   private val worker = ThreadPoolExecutor(1,1,30,TimeUnit.SECONDS,ArrayBlockingQueue<Runnable>(256),ThreadPoolExecutor.DiscardOldestPolicy())
   fun initialize(context: Context) {
     synchronized(lock) {
@@ -30,6 +31,15 @@ object LogRecorder {
   fun isEnabled(context: Context? = null): Boolean = true
   fun setEnabled(context: Context, enabled: Boolean) {}
   fun write(level: String, message: String, context: Context? = null) {
+    // Suppress identical routine events briefly; preserve errors and unique diagnostics.
+    if (level == "INFO" || level == "DEBUG") synchronized(lock) {
+      val now = android.os.SystemClock.elapsedRealtime()
+      val key = level + ":" + message.take(512)
+      val previous = repeated[key]
+      if (previous != null && now - previous < 1000) return
+      repeated[key] = now
+      while (repeated.size > 256) repeated.remove(repeated.keys.first())
+    }
     val ctx = context ?: browserContext
     if (ctx == null) {
       synchronized(lock) {

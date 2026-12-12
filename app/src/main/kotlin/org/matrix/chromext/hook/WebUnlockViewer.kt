@@ -205,6 +205,11 @@ internal object WebUnlockViewer {
         mediaPlaybackRequiresUserGesture = true
       }
       CookieManager.getInstance().setAcceptThirdPartyCookies(web, false)
+      web.setDownloadListener { downloadUrl, _, disposition, mime, _ ->
+        if (EnhancementConfig.enabled("download") && session.securityReady && !closed)
+          EnhancedDownloads.choose(dialog.context, downloadUrl, disposition, mime)
+        else Log.toast(dialog.context, "请在浏览器增强中开启下载功能")
+      }
       web.webViewClient = object : WebViewClient() {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
             !session.securityReady || !allowed(request.url.toString())

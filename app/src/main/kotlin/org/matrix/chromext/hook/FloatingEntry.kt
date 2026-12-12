@@ -45,6 +45,7 @@ object FloatingEntryHook : BaseHook() {
   private const val MENU_WEB_MANAGE = 5
   private const val MENU_WEB_UNLOCK = 6
   private const val MENU_INDEPENDENT = 7
+  private const val MENU_ENHANCEMENT = 8
 
   private val entries = WeakHashMap<Any, PopupWindow>()
 
@@ -395,6 +396,7 @@ object FloatingEntryHook : BaseHook() {
       isChecked = WebUnlockExtension.isEnabled()
     }
     menu.menu.add(0, MENU_INDEPENDENT, 6, "独立网页访问")
+    menu.menu.add(0, MENU_ENHANCEMENT, 7, "浏览器增强与适配")
     menu.setOnMenuItemClickListener { item ->
       Log.i("Quark floating menu action clicked: ${item.title}; url=$safeUrl")
       when (item.itemId) {
@@ -402,11 +404,8 @@ object FloatingEntryHook : BaseHook() {
           WebUnlockViewer.prompt(webView.context, url)
           true
         }
-        MENU_WEB_UNLOCK -> {
-          val enabled = !WebUnlockExtension.isEnabled()
-          WebUnlockExtension.setEnabled(webView.context, enabled)
-          item.isChecked = enabled
-          Log.toast(webView.context, if (enabled) "已开启夸克网页限制绕过" else "已恢复夸克原生网页检测")
+        MENU_WEB_UNLOCK, MENU_ENHANCEMENT -> {
+          EnhancementConfig.show(webView.context)
           true
         }
         MENU_MANAGE -> {

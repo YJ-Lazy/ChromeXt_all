@@ -20,6 +20,8 @@ import org.matrix.chromext.hook.PreferenceHook
 import org.matrix.chromext.hook.UserScriptHook
 import org.matrix.chromext.hook.WebViewHook
 import org.matrix.chromext.hook.WebUnlockExtension
+import org.matrix.chromext.hook.EnhancementRuntime
+import org.matrix.chromext.hook.EnhancementConfig
 import org.matrix.chromext.utils.Log
 import org.matrix.chromext.utils.LogRecorder
 import org.matrix.chromext.utils.findMethodOrNull
@@ -180,8 +182,11 @@ class MainHook : XposedModule() {
           if (initialized) return
           initialized = true
           if (processName == lpparam.packageName) {
-            runCatching { WebUnlockExtension.install(application.classLoader, application) }
+            LogRecorder.initialize(application)
+            runCatching { EnhancementConfig.refresh(application); WebUnlockExtension.install(application.classLoader, application) }
                 .onFailure { Log.ex(it, "[WebUnlock] initialization failed") }
+            runCatching { EnhancementRuntime.initialize(application) }
+                .onFailure { Log.ex(it, "[CX-ENHANCE] initialization failed") }
           }
           runCatching {
             Chrome.init(application, lpparam.packageName)
