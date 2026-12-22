@@ -140,7 +140,7 @@ internal object ScriptCatalog {
     it.isBlank() || it == "." || it == ".." || '\\' in it
   }
 
-  // Inspect public repositories only on demand. Only list installable userscripts.
+  // Inspect public repositories only on demand. List userscripts and supported module extensions.
   fun files(repo: CatalogItem, fetch: (String) -> String = ::read): List<CatalogItem> {
     val github = repo.source == CatalogSource.GITHUB
     val items = mutableListOf<CatalogItem>()
@@ -157,7 +157,7 @@ internal object ScriptCatalog {
       for (index in 0 until tree.length()) {
         val file = tree.optJSONObject(index) ?: continue
         val path = file.optString("path")
-        if (file.optString("type") != "blob" || !path.endsWith(".user.js",true) || !validPath(path)) continue
+        if (file.optString("type") != "blob" || !isScriptPath(path) || !validPath(path)) continue
         val encoded = encodePath(path)
         val link = if (github) "${repo.page}/blob/$ref/$encoded" else "${repo.page}/-/blob/$ref/$encoded"
         items.add(CatalogItem(repo.source, path, repo.title, link, link))
@@ -194,3 +194,7 @@ internal object ScriptCatalog {
     }
   }
 }
+
+internal fun isScriptPath(path: String) =
+    listOf(".user.js", ".snippet", ".plugin", ".sgmodule", ".module", ".stoverride")
+        .any { path.endsWith(it, true) }

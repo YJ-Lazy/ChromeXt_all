@@ -240,7 +240,7 @@ internal class RepositoryPanel(
       setPadding(host.dp(22), host.dp(8), host.dp(22), host.dp(8))
       addView(name, host.full(6))
       addView(address, host.full(10, 10))
-      addView(host.label("支持 GitHub / GitLab 仓库、JSON 列表、带 .user.js 链接的网页或脚本直链。", 13f))
+      addView(host.label("支持 GitHub / GitLab 仓库、JSON 列表、带用户脚本或网络配置链接的网页或脚本直链。", 13f))
       addView(host.label("搜索模板可用 {q} 代表关键词、{page} 代表页码。无 {q} 时在本地筛选。", 13f), host.full(8))
       addView(combined, host.full(8))
       addView(host.label("含 {q} 的地址会将搜索词发送给该来源。请勿填写密钥或密码。", 12f))
@@ -324,7 +324,7 @@ internal class RepositoryPanel(
   }
 
   private fun browse(repo: CatalogItem) {
-    val progress = AlertDialog.Builder(host, R.style.ScriptHubDialog).setMessage("正在查找 .user.js…")
+    val progress = AlertDialog.Builder(host, R.style.ScriptHubDialog).setMessage("正在查找脚本与网络配置…")
         .setNegativeButton("取消", null).show()
     val job = workers.submit {
       val response = runCatching { ScriptCatalog.files(repo) }
@@ -336,7 +336,7 @@ internal class RepositoryPanel(
             .setNegativeButton("关闭", null).setNeutralButton("原网页") { _, _ -> open(repo.page) }
         if (files.isEmpty()) {
           dialog.setMessage(if (response.isFailure) "无法读取目录，请打开原网页查看。"
-              else "当前目录未找到 .user.js 文件，可打开原网页查看完整仓库。")
+              else "当前目录未找到用户脚本或网络配置，可打开原网页查看完整仓库。")
         } else {
           dialog.setItems(files.map { it.title }.toTypedArray()) { _, i -> details(files[i]) }
         }

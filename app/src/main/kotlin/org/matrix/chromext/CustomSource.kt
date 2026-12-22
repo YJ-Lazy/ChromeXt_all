@@ -32,7 +32,7 @@ internal data class CustomSource(
     val path = base.path.trim('/').removeSuffix(".git")
     val host = base.host.lowercase()
     val entries = when {
-      path.endsWith(".user.js", true) -> listOf(CatalogItem(this, path.substringAfterLast('/'),
+      isScriptPath(path) -> listOf(CatalogItem(this, path.substringAfterLast('/'),
           title, base.toASCIIString(), base.toASCIIString()))
       host == "github.com" && path.count { it == '/' } == 1 ->
           project(CatalogSource.GITHUB, path, fetch)
@@ -76,9 +76,9 @@ internal data class CustomSource(
     if (text.startsWith("<")) {
       for (anchor in Jsoup.parse(text, base.toASCIIString()).select("a[href]")) {
         val link = resolve(anchor.attr("href")) ?: continue
-        if (URI(link).path.endsWith(".user.js", true)) add(anchor.text(), "", link)
+        if (isScriptPath(URI(link).path)) add(anchor.text(), "", link)
       }
-      check(items.isNotEmpty() || "{q}" in address) { "网页中没有 .user.js 链接" }
+      check(items.isNotEmpty() || "{q}" in address) { "网页中没有用户脚本或网络配置链接" }
     } else {
       val rows = when (text.firstOrNull()) {
         '[' -> JSONArray(text)

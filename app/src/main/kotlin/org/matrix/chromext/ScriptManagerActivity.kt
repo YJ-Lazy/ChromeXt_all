@@ -31,7 +31,7 @@ class ScriptManagerActivity : HubActivity() {
   override fun onCreate(state: Bundle?) {
     super.onCreate(state)
     browserTab = state?.getBoolean("browsers") == true
-    filterIndex = (state?.getInt("filter") ?: 0).coerceIn(0,2)
+    filterIndex = (state?.getInt("filter") ?: 0).coerceIn(0,3)
     expandedScript = state?.getString("expandedScript")
     expandedBrowser = state?.getString("expandedBrowser")
     val root = column()
@@ -89,7 +89,7 @@ class ScriptManagerActivity : HubActivity() {
       background = panel(soft,12)
       setPadding(dp(3),dp(3),dp(3),dp(3))
     }
-    listOf("全部","已启用","未启用").forEachIndexed { index, name ->
+    listOf("全部","已启用","未启用","网络").forEachIndexed { index, name ->
       segments.addView(label(name,14f).apply {
         gravity = Gravity.CENTER
         minHeight = dp(38)
@@ -201,7 +201,7 @@ class ScriptManagerActivity : HubActivity() {
   }
   private fun chooseImport() {
     AlertDialog.Builder(this,R.style.ScriptHubDialog).setTitle("导入脚本")
-      .setItems(arrayOf("网址导入","本地文件（支持多选）")) { _,i ->
+      .setItems(arrayOf("网址或粘贴源码","本地文件（网络配置请单选）")) { _,i ->
         if (i == 0) importDialog() else startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
           addCategory(Intent.CATEGORY_OPENABLE); type = "*/*"; putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true)
         }, 701)
@@ -277,6 +277,10 @@ class ScriptManagerActivity : HubActivity() {
             }; out.toByteArray()
           }
           val raw = bytes.toString(Charsets.UTF_8).removePrefix("\uFEFF")
+          if (uris.size == 1 && !raw.contains("// ==UserScript==") && NetworkModule.looksLike(raw)) {
+            runOnUiThread { if (!isFinishing && !isDestroyed) importNetwork(raw, null) }
+            return@Thread
+          }
           val sources = if(raw.trimStart().startsWith("{")) {
             val obj = org.json.JSONObject(raw)
             require(obj.getString("format") == "ScriptHub-scripts-v1")
@@ -315,9 +319,9 @@ class ScriptManagerActivity : HubActivity() {
   private fun importDialog() {
     val input = EditText(android.view.ContextThemeWrapper(this,R.style.ScriptHubDialog)).apply { background=panel(soft,14); setTextColor(ink); setHintTextColor(muted); setPadding(dp(14),dp(12),dp(14),dp(12)); hint = "脚本链接或目标网站"; setSingleLine(true); inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI }
     AlertDialog.Builder(this,R.style.ScriptHubDialog).setTitle("网址导入").setView(column().apply { setPadding(dp(24),dp(12),dp(24),dp(8)); addView(input,LinearLayout.LayoutParams(-1,-2)) })
-      .setMessage("支持 .user.js、Greasy Fork、Sleazy Fork、ScriptCat、GitHub、GitLab、Gist 及自定义 HTTPS 源码链接；普通网站可搜索适用脚本。")
+      .setMessage("支持用户脚本和网络配置（Quantumult X、Loon、Surge、Shadowrocket、Stash）。网络脚本仅处理浏览器网页内的请求。")
       .setNegativeButton("取消",null).setNeutralButton("粘贴源码") { _,_ ->
-        val source=EditText(this).apply { minLines=5; hint="// ==UserScript=="; inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE }
+        val source=EditText(this).apply { minLines=5; hint="用户脚本或网络配置"; inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE }
         AlertDialog.Builder(this,R.style.ScriptHubDialog).setTitle("粘贴脚本源码").setView(source).setNegativeButton("取消",null).setPositiveButton("导入") { _,_ ->
           val value=source.text.toString().removePrefix("\uFEFF")
           if(value.toByteArray(Charsets.UTF_8).size<=ScriptPolicyProvider.MAX_SOURCE) previewImport(value) else Toast.makeText(this,"脚本超过 5 MiB",Toast.LENGTH_LONG).show()
@@ -332,6 +336,44 @@ class ScriptManagerActivity : HubActivity() {
     runCatching { startActivity(Intent(Intent.ACTION_VIEW,android.net.Uri.parse(url))) }
       .onFailure { Toast.makeText(this,"无法打开脚本搜索",Toast.LENGTH_SHORT).show() }
   }
+  private fun fetch(target:String, dependency:Boolean = false):String {
+    var url=java.net.URL(java.net.URI(target.replace(" ","%20")).toASCIIString())
+    repeat(8) {
+      require(url.protocol=="https" && url.userInfo==null) { "仅支持 HTTPS 下载" }
+      val conn=url.openConnection() as java.net.HttpURLConnection
+      try {
+        conn.instanceFollowRedirects=false
+        conn.connectTimeout=20000; conn.readTimeout=30000
+        conn.setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36")
+        conn.setRequestProperty("Accept","application/javascript, text/javascript, text/plain, */*;q=0.5")
+        conn.setRequestProperty("Connection","close")
+        val status=conn.responseCode
+        if(status in listOf(301,302,303,307,308)) {
+          val next = java.net.URL(url,requireNotNull(conn.getHeaderField("Location")))
+          require(!dependency || next.host.equals(url.host,true)) { "引用脚本跳转到其他域名，已停止下载" }
+          url = next
+        } else {
+          if(status==429 || status>=500) throw java.io.IOException("HTTP $status")
+          require(status in 200..299) { "HTTP $status" }
+          val out=java.io.ByteArrayOutputStream()
+          conn.inputStream.use { stream ->
+            val buffer=ByteArray(8192)
+            while(true) {
+              val n=stream.read(buffer)
+              if(n<0) break
+              require(out.size()+n<=ScriptPolicyProvider.MAX_SOURCE) { "脚本超过 5 MiB" }
+              out.write(buffer,0,n)
+            }
+          }
+          val source=out.toString("UTF-8").removePrefix("\uFEFF")
+          require(dependency || source.contains("// ==UserScript==") || NetworkModule.looksLike(source)) { "返回内容不是用户脚本（可能是网页或验证页面）" }
+          return source
+        }
+      } finally { conn.disconnect() }
+    }
+    error("重定向次数过多")
+  }
+
   private fun downloadScript(value: String) {
     val raw = value.trim()
     if(raw.startsWith("// ==UserScript==")) { previewImport(raw); return }
@@ -365,47 +407,13 @@ class ScriptManagerActivity : HubActivity() {
     if(targets.isEmpty()) targets.add(uri.toString())
     val progress = AlertDialog.Builder(this,R.style.ScriptHubDialog).setMessage("正在下载脚本…").setCancelable(false).show()
     Thread {
-      fun fetch(target:String):String {
-        var url=java.net.URL(java.net.URI(target.replace(" ","%20")).toASCIIString())
-        repeat(8) {
-          require(url.protocol=="https" && url.userInfo==null) { "仅支持 HTTPS 下载" }
-          val conn=url.openConnection() as java.net.HttpURLConnection
-          try {
-            conn.instanceFollowRedirects=false
-            conn.connectTimeout=20000; conn.readTimeout=30000
-            conn.setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36")
-            conn.setRequestProperty("Accept","application/javascript, text/javascript, text/plain, */*;q=0.5")
-            conn.setRequestProperty("Connection","close")
-            val status=conn.responseCode
-            if(status in listOf(301,302,303,307,308)) {
-              url=java.net.URL(url,requireNotNull(conn.getHeaderField("Location")))
-            } else {
-              if(status==429 || status>=500) throw java.io.IOException("HTTP $status")
-              require(status in 200..299) { "HTTP $status" }
-              val out=java.io.ByteArrayOutputStream()
-              conn.inputStream.use { stream ->
-                val buffer=ByteArray(8192)
-                while(true) {
-                  val n=stream.read(buffer)
-                  if(n<0) break
-                  require(out.size()+n<=ScriptPolicyProvider.MAX_SOURCE) { "脚本超过 5 MiB" }
-                  out.write(buffer,0,n)
-                }
-              }
-              val source=out.toString("UTF-8").removePrefix("\uFEFF")
-              require(source.contains("// ==UserScript==")) { "返回内容不是用户脚本（可能是网页或验证页面）" }
-              return source
-            }
-          } finally { conn.disconnect() }
-        }
-        error("重定向次数过多")
-      }
+      var resolved = raw
       val result=runCatching {
         var last:Exception?=null
         var source:String?=null
         for(target in targets) {
           for(attempt in 0..1) {
-            try { source=fetch(target); break }
+            try { source=fetch(target); resolved=target; break }
             catch(e:Exception) {
               last=e
               org.matrix.chromext.utils.LogRecorder.writeLocal(this,"WARN","[CX-IMPORT] "+java.net.URL(target).host+" attempt="+(attempt+1)+" "+e.javaClass.simpleName+": "+e.message)
@@ -420,7 +428,7 @@ class ScriptManagerActivity : HubActivity() {
       runOnUiThread {
         if (isFinishing || isDestroyed) return@runOnUiThread
         progress.dismiss()
-        result.onSuccess { previewImport(it) }.onFailure {
+        result.onSuccess { previewImport(it, resolved) }.onFailure {
           org.matrix.chromext.utils.LogRecorder.writeLocal(this,"ERROR","[CX-IMPORT] "+it.javaClass.simpleName+": "+it.message)
           AlertDialog.Builder(this,R.style.ScriptHubDialog).setTitle("导入失败").setMessage((it.message ?: "未知错误")+"\n\n可重试，或使用浏览器下载后本地导入。").setNeutralButton("浏览器打开") { _,_ -> runCatching { startActivity(Intent(Intent.ACTION_VIEW,uri)) } }.setNegativeButton("关闭",null).setPositiveButton("重试") { _,_ -> downloadScript(raw) }.show()
         }
@@ -482,7 +490,86 @@ class ScriptManagerActivity : HubActivity() {
       .show().window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
   }
 
-  private fun previewImport(source: String) {
+  private fun importNetwork(raw: String, origin: String?) {
+    fun failed(error: Throwable) {
+      AlertDialog.Builder(this,R.style.ScriptHubDialog).setTitle("网络配置导入失败")
+          .setMessage(error.message?.take(300) ?: "请检查网络配置").setPositiveButton("关闭",null).show()
+    }
+    val progress = AlertDialog.Builder(this,R.style.ScriptHubDialog).setMessage("正在检查网络规则…").show()
+    Thread {
+      val result = runCatching { NetworkModule.parse(raw,origin) }
+      runOnUiThread {
+        if (isFinishing || isDestroyed || !progress.isShowing) return@runOnUiThread
+        progress.dismiss()
+        result.onFailure(::failed).onSuccess { module ->
+          val domains = EditText(this).apply {
+            hint = "网页域名、接口域名，用逗号分隔"
+            setText(module.hosts.joinToString(", "))
+            setTextColor(ink)
+            setHintTextColor(muted)
+            maxLines = 4
+          }
+          val preview = column().apply {
+            setPadding(dp(20),dp(8),dp(20),dp(8))
+            addView(label(module.formats.joinToString(" / ")+" · "+module.rules.size+" 条可用，跳过 "+module.skipped+" 条"))
+            addView(label("允许的 HTTPS 域名",15f,true),full(12,4))
+            addView(domains,full())
+            addView(label("请同时填写网页及接口域名。仅授权可信脚本，它可读取请求和响应，并以网站权限联网。不会安装证书。"))
+            addView(label("即将下载的脚本",15f,true),full(12,4))
+            addView(label(module.links.joinToString("\n") { it.substringBefore('?') },13f))
+            addView(action("查看原配置") { showSource(module.name,raw) })
+          }
+          val dialog = AlertDialog.Builder(this,R.style.ScriptHubDialog).setTitle(module.name)
+              .setView(ScrollView(this).apply { addView(preview) })
+              .setNegativeButton("取消",null).setPositiveButton("下载并预览",null).show()
+          dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val approved = runCatching { NetworkModule.domains(domains.text.toString()) }.getOrElse {
+              domains.error = it.message
+              return@setOnClickListener
+            }
+            dialog.dismiss()
+            downloadNetwork(module,approved,::failed)
+          }
+        }
+      }
+    }.start()
+  }
+
+  private fun downloadNetwork(module: NetworkModule, approved: List<String>, failed: (Throwable) -> Unit) {
+    val progress = AlertDialog.Builder(this,R.style.ScriptHubDialog).setMessage("正在下载引用脚本…")
+        .setNegativeButton("取消",null).show()
+    val worker = Thread {
+      val result = runCatching {
+        var total = 0
+        val sources = module.links.associateWith { url ->
+          check(!Thread.currentThread().isInterrupted)
+          val source = fetch(url,true)
+          total += source.toByteArray().size
+          require(total <= 1024 * 1024) { "引用脚本合计超过 1 MiB" }
+          source
+        }
+        val runtime = assets.open("network.js").bufferedReader().use { it.readText() }
+        val compiled = module.compile(runtime,approved,sources)
+        require(compiled.toByteArray().size <= ScriptPolicyProvider.MAX_SOURCE) { "生成脚本过大" }
+        compiled to sources.entries.joinToString("\n\n") { "// " + it.key.substringBefore('?') + "\n" + it.value }
+      }
+      runOnUiThread {
+        if (isFinishing || isDestroyed || !progress.isShowing) return@runOnUiThread
+        progress.dismiss()
+        result.onFailure(failed).onSuccess { (source,js) ->
+          previewImport(source,module.origin,js)
+        }
+      }
+    }
+    progress.setOnDismissListener { worker.interrupt() }
+    worker.start()
+  }
+
+  private fun previewImport(source: String, origin: String? = null, dependencyCode: String? = null) {
+    if (!source.contains("// ==UserScript==") && NetworkModule.looksLike(source)) {
+      importNetwork(source, origin)
+      return
+    }
     val header = Regex("""// ==UserScript==\r?\n([\s\S]*?)\r?\n// ==/UserScript==\s+""").find(source)
     val metadata = header?.groupValues?.get(1)?.lineSequence()?.mapNotNull {
       Regex("""^//\s+@([\w-]+)\s+(.+)""").matchEntire(it)?.let { m -> m.groupValues[1] to m.groupValues[2] }
@@ -494,28 +581,44 @@ class ScriptManagerActivity : HubActivity() {
     }
     val name = field("name","sample").replace(":","")
     val id = field("namespace","ChromeXt")+":"+name
+    val network = id.startsWith(NetworkModule.PREFIX)
+    val preview = dependencyCode ?: source
+    if (network && prefs.getString("source:$id",null) == source) {
+      Toast.makeText(this,"当前网络脚本已是此版本",Toast.LENGTH_SHORT).show()
+      return
+    }
+    val meta = if (network) "网络脚本 · 仅信任已检查的源码。可读取和改写匹配网站的请求与响应。\n" +
+        matches.joinToString("\n") + "\n" else ""
+    fun remember(edit: android.content.SharedPreferences.Editor) {
+      if (!network) return
+      prefs.getString("source:$id",null)?.let { edit.putString("previous:$id",it) }
+      if (origin != null) edit.putString("origin:$id",origin)
+    }
     if (prefs.contains("source:$id")) {
       AlertDialog.Builder(this,R.style.ScriptHubDialog).setTitle("更新已有脚本")
-        .setMessage("覆盖源码为 "+field("version","未知版本")+"？保留浏览器分配及启用状态。")
-        .setNeutralButton("查看源码") { _,_ -> showSource("新源码",source) { previewImport(source) } }
+        .setMessage(if (network) meta+"确认替换当前脚本？保留浏览器分配及启用状态，可回退上一版。" else "覆盖源码为 "+field("version","未知版本")+"？保留浏览器分配及启用状态。")
+        .setNeutralButton("查看源码") { _,_ -> showSource("新源码",preview) { previewImport(source, origin, dependencyCode) } }
         .setNegativeButton("取消",null).setPositiveButton("确认更新") { _,_ ->
-          prefs.edit().putString("source:$id",source).putString("revision:$id",java.util.UUID.randomUUID().toString()).apply()
+          prefs.edit().putString("source:$id",source).putString("revision:$id",java.util.UUID.randomUUID().toString()).also(::remember).apply()
           refresh()
         }.show(); return
     }
     val targets = browsers()
     val selected = BooleanArray(targets.size)
     val grants = metadata.filter { it.first == "grant" }.joinToString("\n") { it.second }
-    AlertDialog.Builder(this,R.style.ScriptHubDialog).setTitle(name+" · "+field("version","未知版本"))
-      .setMessage("匹配规则：\n"+matches.joinToString("\n")+"\n\n声明权限：\n"+grants.ifBlank { "无" }+"\n\n仅导入可信脚本。")
+    AlertDialog.Builder(this,R.style.ScriptHubDialog).setTitle(if (network) name else name+" · "+field("version","未知版本"))
+      .setMessage(if (network) meta else "匹配规则：\n"+matches.joinToString("\n")+"\n\n声明权限：\n"+grants.ifBlank { "无" }+"\n\n仅导入可信脚本。")
       .setNeutralButton("查看源码") { _,_ ->
-        showSource("脚本源码",source) { previewImport(source) }
+        showSource("脚本源码",preview) { previewImport(source, origin, dependencyCode) }
       }.setNegativeButton("取消",null).setPositiveButton("选择浏览器") { _,_ ->
         AlertDialog.Builder(this,R.style.ScriptHubDialog).setTitle("分配浏览器（可稍后设置）")
           .setMultiChoiceItems(targets.map { browserName(it) }.toTypedArray(),selected) { _,i,checked -> selected[i]=checked }
           .setNegativeButton("取消",null).setPositiveButton("确认导入") { _,_ ->
             val edit = prefs.edit().putString("source:$id",source).remove("deleted:$id").putString("revision:$id",java.util.UUID.randomUUID().toString())
-            targets.forEachIndexed { i,pkg -> if (selected[i]) edit.putBoolean("assigned:$pkg:$id",true).putBoolean("enabled:$pkg:$id",true) }
+            remember(edit)
+            targets.forEachIndexed { i,pkg ->
+              if (selected[i] || network) edit.putBoolean("assigned:$pkg:$id",selected[i]).putBoolean("enabled:$pkg:$id",selected[i])
+            }
             edit.apply()
             org.matrix.chromext.utils.LogRecorder.writeLocal(this,"INFO","[CX-IMPORT] saved script: $id")
             leaveRepository(); browserTab=false; filterIndex=0; search.setText(""); refresh(); scroll.scrollTo(0,0)
@@ -571,7 +674,7 @@ class ScriptManagerActivity : HubActivity() {
     AlertDialog.Builder(this,R.style.ScriptHubDialog).setTitle("删除脚本")
       .setMessage("从 ScriptHub 和已同步浏览器删除 "+id.substringAfterLast(':')+"？")
       .setNegativeButton("取消",null).setPositiveButton("删除") { _,_ ->
-        val edit=prefs.edit().remove("source:$id").remove("revision:$id").putBoolean("deleted:$id",true)
+        val edit=prefs.edit().remove("source:$id").remove("revision:$id").remove("previous:$id").remove("origin:$id").putBoolean("deleted:$id",true)
         for(key in prefs.all.keys) if((key.startsWith("assigned:") || key.startsWith("enabled:")) && key.substringAfter(':').substringAfter(':')==id) edit.remove(key)
         edit.apply(); refresh()
       }.show()
@@ -617,7 +720,8 @@ class ScriptManagerActivity : HubActivity() {
         } else if(prefs.getString("source:$id",null)!=original) {
           Toast.makeText(this,"脚本已发生变化，请重新打开编辑",Toast.LENGTH_LONG).show()
         } else {
-          prefs.edit().putString("source:$id",source).putString("revision:$id",java.util.UUID.randomUUID().toString()).apply()
+          prefs.edit().putString("source:$id",source).putString("revision:$id",java.util.UUID.randomUUID().toString())
+              .also { if (id.startsWith(NetworkModule.PREFIX)) it.putString("previous:$id",original) }.apply()
           dialog.dismiss(); refresh()
         }
       }
@@ -808,13 +912,14 @@ class ScriptManagerActivity : HubActivity() {
     } else {
       for (id in ids) {
         if (!id.contains(q,true) || (filterIndex == 1 && id !in active) ||
-            (filterIndex == 2 && id in active)) continue
+            (filterIndex == 2 && id in active) ||
+            (filterIndex == 3 && !id.startsWith(NetworkModule.PREFIX))) continue
         val source = prefs.getString("source:$id","").orEmpty()
         val version = source.lineSequence().take(120).firstOrNull { it.trimStart().startsWith("// @version ") }
             ?.substringAfter("@version")?.trim()
         val name = id.substringAfterLast(':')
         val count = browsers.count { enabled(it,id) }
-        val detail = (if (count == 0) "未启用" else "已在 $count 个浏览器启用") +
+        val detail = (if (id.startsWith(NetworkModule.PREFIX)) "网络 · " else "") + (if (count == 0) "未启用" else "已在 $count 个浏览器启用") +
             "  ·  " + (version?.let { "v$it" } ?: id.substringBeforeLast(':'))
         val open = expandedScript == id
         val item = entry(name,detail,scriptIcon(id),open,{ expandedScript = if (open) null else id }) {
@@ -829,6 +934,16 @@ class ScriptManagerActivity : HubActivity() {
           for (pkg in browsers) addView(switchFor(pkg,id,browserName(pkg) +
               if (installed(pkg,id)) " · 已安装" else " · 分配"),full())
           addView(rule(14))
+          if (id.startsWith(NetworkModule.PREFIX)) {
+            val updates = row()
+            prefs.getString("origin:$id",null)?.let { url ->
+              updates.addView(action("检查更新") { downloadScript(url) },weight())
+            }
+            if (prefs.contains("previous:$id")) updates.addView(action("回退上一版") {
+              prefs.getString("previous:$id",null)?.let { previewImport(it) }
+            },weight())
+            if (updates.childCount > 0) addView(updates,full())
+          }
           val actions = row()
           actions.addView(action("查看源码") { showSource(name,source) },weight())
           actions.addView(action("编辑") { editScript(id) },weight())

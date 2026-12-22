@@ -8,7 +8,7 @@ android {
     applicationId = "org.matrix.chromext"
     minSdk = 26
     targetSdk = 35
-    versionCode = 38
+    versionCode = 39
     versionName = "4.2"
   }
 
@@ -47,6 +47,7 @@ dependencies {
   testImplementation("junit:junit:4.13.2")
   testImplementation("org.json:json:20240303")
   coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
+  implementation("org.yaml:snakeyaml:2.4")
   implementation("org.jsoup:jsoup:1.21.2")
   implementation("androidx.annotation:annotation:1.9.1")
   compileOnly("io.github.libxposed:api:102.0.0")

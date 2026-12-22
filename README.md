@@ -11,6 +11,8 @@
 
 ## v4.2 更新内容
 
+构建 39 新增[网络脚本](#网络脚本实验性)实验支持，可导入 Quantumult X、Loon、Surge、Shadowrocket、Stash 的部分 HTTP 脚本规则，按域名和浏览器启用。夸克及其他 Android 浏览器的网络改写效果待实机验证。
+
 构建 38 在「仓库」中增加「自定义」，支持保存多个来源、单独筛选和按需加入综合搜索。
 
 构建 37 将底栏右侧「刷新」改为「仓库」，支持在线搜索、按来源筛选、翻页及预览导入。点按脚本库顶部 ScriptHub 仍可刷新本地配置。
@@ -68,19 +70,38 @@
 
 无需为系统或 System UI 启用模块。本项目不承诺支持免 Root 框架或内嵌 APK 方案。
 
+## 网络脚本（实验性）
+
+在「脚本 → ＋」输入 HTTPS 配置地址、粘贴配置或单选本地文件。查看识别结果和引用地址，填入需要授权的网页域名及接口域名，下载后点「查看源码」检查 JS。确认后选择浏览器，重新加载网页。首次安装模块后请先重启目标浏览器。
+
+「脚本 → 网络」可筛选、分配、停用和删除。网址导入的配置可点「检查更新」，重新审核后才覆盖本地副本。下载或解析失败保留旧版，成功替换后可回退一次。配置名称或来源变化可能被识别成新脚本。网页刷新后生效。控制台用 `[CX-NET]` 查看注册、执行、超时和降级记录。
+
+| 配置 | 可识别的 HTTP 脚本子集 |
+| --- | --- |
+| Quantumult X | `[rewrite_local]` 中的 `script-request-body`、`script-response-body` 和对应的 `-header` 规则 |
+| Loon | `[Script]` 下的 `http-request`、`http-response` 及 `script-path` |
+| Surge、Shadowrocket | `[Script]` 下的 `type=http-request`、`type=http-response`、`pattern` 和 `script-path` |
+| Stash | YAML 中的 `http.script` 及以名称关联的 `script-providers` |
+
+- 只处理注入之后当前 HTTPS 网页发出的 Fetch 和异步 XHR。Fetch 支持文本正文、头部、部分同源 URL 和响应状态修改。XHR 仅支持文本请求体和文本、JSON 响应体，完成事件可能延迟。网页导航、原生 App、同步 XHR、WebSocket、流式及二进制数据不在支持范围内。不会创建 VPN、解密 HTTPS 或安装证书。
+- 仅填完整域名，不接受通配符。`[MITM]` 中的明确域名仅作为填写建议。仅安装可信来源，脚本可以读取匹配内容，并可使用网页来源权限联网。Worker 用于限时执行，不提供网络隔离。网站 CSP、CORS 和浏览器注入时机均可能影响效果。
+- 支持 `$request`、`$response`、`$argument`、`$done` 的常用字段。`$prefs` 和 `$persistentStore` 使用网页 localStorage，按站点、模块区分，网页本身可以读取，请勿保存密钥。`$task.fetch`、`$httpClient` 使用浏览器 Fetch，限授权域名且不附带凭据。`$notify` 和 `$notification.post` 仅记触发事件。多个匹配规则按顺序运行，脚本异常、超时或 Worker 不可用时放行。
+- 单份配置最多 64 条规则、12 个 HTTPS 脚本地址，引用源码共 1 MiB，正文按 1 MiB 上限处理。仅网址导入可解析相对脚本地址。未实现定时任务、代理策略、证书、合成响应及平台专属 API。Crack 标签不对应单独的配置语法。
+- 开发验证可运行 `./gradlew app:testDebugUnitTest`。装好 Python Playwright 和 Chromium 后运行 `python tests/network_browser.py`，可用环境变量 `CHROMIUM` 指向浏览器。测试请求由本地模拟接口响应。
+
 ## 在线仓库
 
 打开「仓库」浏览热门内容，输入关键词后点放大镜或键盘搜索键。综合搜索会把关键词发给 Greasy Fork、脚本猫、OpenUserJS、GitHub 和 GitLab。横滑来源栏可单独查询，Sleazy Fork 仅在主动选中时请求。本地脚本搜索内容不会自动发送。
 
 - 点按脚本可看原网页，也可选择「预览导入」查看源码、匹配规则与权限，确认后才保存。
-- GitHub、GitLab 查询带 userscript 主题的公开项目。点「查看脚本」查找默认分支中的 `.user.js`。GitLab 最多读取前 500 个目录项，大型仓库和没有对应标签的项目可从「站点目录」继续查找。
+- GitHub、GitLab 查询带 userscript 主题的公开项目。点「查看脚本」查找默认分支中的 `.user.js` 和网络配置文件。GitLab 最多读取前 500 个目录项，大型仓库和没有对应标签的项目可从「站点目录」继续查找。
 - 搜索结果受站点收录、访问限制和页面变化影响。点按异常提示可查看来源和重试。「站点目录」也提供其他 GitHub 主题、Gist、Userscript.Zone 及手机脚本合集的网页入口。
 
 ### 自定义来源
 
 在「仓库 → 自定义」输入名称和 HTTPS 地址。保存后自动打开该来源，长按对应标签可编辑或删除，删除来源会保留已导入的脚本。来源仅保存在本机，默认不参与综合搜索。
 
-- 支持公开 GitHub、GitLab 项目主页（如 `https://github.com/examplecode/useful-user-scripts`）、单个 `.user.js` 链接、带此类链接的静态网页和 JSON 列表。项目主页会读取默认分支中的用户脚本。
+- 支持公开 GitHub、GitLab 项目主页（如 `https://github.com/examplecode/useful-user-scripts`）、单个 `.user.js`、`.snippet`、`.plugin`、`.sgmodule`、`.module`、`.stoverride` 链接、带此类链接的静态网页和 JSON 列表。项目主页会读取默认分支中的用户脚本。
 - 静态列表按名称和简介在本地筛选。搜索接口可用 `https://example.org/scripts?q={q}&page={page}` 这样的模板，`{q}` 会发送编码后的关键词，`{page}` 从 1 开始。不带页码的来源只在第一页查询。请勿在地址中放入密码或密钥。
 - JSON 支持数组，也支持放在 `scripts`、`items`、`results` 或 `data` 下的数组。每项可为链接字符串或以下格式的对象，相对链接以列表地址为基准。导入前请核对下载地址、源码和权限。
 
