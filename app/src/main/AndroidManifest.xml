@@ -41,7 +41,10 @@
         <provider android:name=".ScriptPolicyProvider"
             android:authorities="org.matrix.chromext.scriptpolicy"
             android:exported="true" />
-        <activity android:name=".ScriptManagerActivity" android:exported="true">
+        <activity
+            android:name=".ScriptManagerActivity"
+            android:exported="true"
+            android:windowSoftInputMode="stateHidden|adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -49,6 +52,7 @@
         </activity>
         <activity
             android:name=".DiagnosticsActivity"
+            android:windowSoftInputMode="adjustResize"
             android:label="ScriptHub 诊断日志" android:exported="false" />
         <activity
             android:name=".OpenInChrome"

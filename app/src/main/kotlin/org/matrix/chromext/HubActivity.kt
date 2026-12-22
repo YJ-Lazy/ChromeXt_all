@@ -82,7 +82,6 @@ abstract class HubActivity : Activity() {
     root.setBackgroundColor(canvasColor)
     window.statusBarColor = canvasColor
     window.navigationBarColor = canvasColor
-    window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
     if (Build.VERSION.SDK_INT >= 30) {
       window.setDecorFitsSystemWindows(false)
       val flags = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or

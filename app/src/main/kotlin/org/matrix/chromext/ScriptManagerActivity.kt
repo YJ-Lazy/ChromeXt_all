@@ -7,6 +7,7 @@ import android.graphics.Typeface
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.widget.*
 import org.json.JSONArray
 
@@ -103,6 +104,8 @@ class ScriptManagerActivity : HubActivity() {
     scroll = ScrollView(this).apply {
       isVerticalScrollBarEnabled = false
       isFocusableInTouchMode = true
+      // Keep requestFocus() on the list instead of forwarding it to the search field.
+      descendantFocusability = ViewGroup.FOCUS_BEFORE_DESCENDANTS
       addView(body)
     }
     val pages = FrameLayout(this)
