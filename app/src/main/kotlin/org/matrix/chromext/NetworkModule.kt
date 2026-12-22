@@ -11,7 +11,7 @@ import org.yaml.snakeyaml.constructor.SafeConstructor
 /** Only HTTP script declarations are portable to the browser. Never import proxy or certificate settings. */
 internal data class NetworkModule(
     val name: String, val formats: Set<String>, val rules: List<Rule>,
-    val hosts: List<String>, val skipped: Int, val origin: String?
+    val hosts: List<String>, val skipped: Int, val origin: String?, val wildcardCount: Int
 ) {
   data class Rule(val phase: String, val pattern: String, val script: String,
                   val body: Boolean, val argument: String, val timeout: Int, val limit: Int)
@@ -49,6 +49,7 @@ internal data class NetworkModule(
   }
 
   companion object {
+    const val MAX_APPROVED = 20
     const val PREFIX = "ScriptHub.Network:"
     private const val MAX = 1024 * 1024
     private val domain = Regex("""(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?""")
@@ -60,8 +61,18 @@ internal data class NetworkModule(
 
     fun domains(input: String): List<String> {
       val result = input.lowercase().split(Regex("[,，\\s]+")).filter { it.isNotBlank() }.distinct()
-      require(result.size in 1..20 && result.all { domain.matches(it) }) { "请填写 1 到 20 个完整域名，不能含通配符、协议或路径" }
+      require(result.size in 1..MAX_APPROVED && result.all { domain.matches(it) }) { "请填写 1 到 $MAX_APPROVED 个完整域名，不能含通配符、协议或路径" }
       return result
+    }
+
+    // Retain the user's previously reviewed exact hosts on update, including manual entries.
+    fun suggestedHosts(hosts: List<String>, previous: String?): List<String> {
+      if (previous == null) return if (hosts.size <= MAX_APPROVED) hosts else emptyList()
+      val saved = previous.lineSequence().takeWhile { it.trim() != "// ==/UserScript==" }
+          .filter { it.startsWith("// @match https://") && it.endsWith("/*") }
+          .map { it.removePrefix("// @match https://").removeSuffix("/*") }
+          .filter { domain.matches(it) }.distinct().take(MAX_APPROVED + 1).toList()
+      return if (saved.size <= MAX_APPROVED) saved else emptyList()
     }
 
     fun looksLike(text: String) = Regex("""(?im)^\s*(?:\[(?:rewrite_local|script|url rewrite)]|(?:http|script-providers)\s*:|\S+\s+url\s+script-(?:request|response)-|http-(?:request|response)\s+)""").containsMatchIn(text)
@@ -71,11 +82,18 @@ internal data class NetworkModule(
       val text = raw.removePrefix("\uFEFF")
       val formats = linkedSetOf<String>()
       val hosts = linkedSetOf<String>()
+      val wildcards = linkedSetOf<String>()
       val rules = mutableListOf<Rule>()
       var skipped = 0
       val name = Regex("""(?im)^\s*(?:#!\s*name\s*=|name\s*:)\s*(.+)$""").find(text)?.groupValues?.get(1)
       fun host(value: String) {
-        value.lowercase().split(',', ' ').map { it.trim() }.filter { domain.matches(it) }.forEach { hosts.add(it) }
+        val entries = value.substringBefore('#').substringBefore(';').lowercase()
+        for (entry in entries.split(Regex("""[,，\s]+"""))) {
+          when {
+            domain.matches(entry) -> hosts.add(entry)
+            '*' in entry -> wildcards.add(entry)
+          }
+        }
       }
       fun add(format: String, phase: String, pattern: String, path: String, options: Map<String,String>) {
         val uri = runCatching { (origin?.let { URI(it).resolve(path) } ?: URI(path)).normalize() }.getOrNull()
@@ -117,7 +135,11 @@ internal data class NetworkModule(
           if (line.isBlank() || line.startsWith("#") || line.startsWith(";") || line.startsWith("//")) continue
           require(line.length <= 8192) { "网络规则过长" }
           if (line.startsWith("[")) { section = line.substringAfter('[').substringBefore(']').lowercase(); continue }
-          if (section == "mitm" && line.substringBefore('=').trim().equals("hostname",true)) host(line.substringAfter('='))
+          if (section in setOf("", "mitm", "rewrite_local") &&
+              line.substringBefore('=').trim().equals("hostname",true)) {
+            host(line.substringAfter('=', ""))
+            continue
+          }
           if (section !in setOf("", "rewrite_local", "url rewrite", "script")) continue
           val q = qx.matchEntire(line)?.groupValues
           if (q != null) {
@@ -140,7 +162,7 @@ internal data class NetworkModule(
       require(rules.distinctBy { it.script }.size <= 12) { "单份配置最多支持 12 个脚本地址" }
       val title = (name ?: origin?.let { URI(it).path.substringAfterLast('/') } ?: "网络脚本")
           .replace(Regex("""[^\p{L}\p{N} ._-]"""),"").trim().take(48).ifBlank { "网络脚本" }
-      return NetworkModule(title, formats, rules, hosts.take(20), skipped, origin)
+      return NetworkModule(title, formats, rules, hosts.toList(), skipped, origin, wildcards.size)
     }
   }
 }

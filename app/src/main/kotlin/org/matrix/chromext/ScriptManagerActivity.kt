@@ -18,6 +18,7 @@ class ScriptManagerActivity : HubActivity() {
   private var expandedScript: String? = null
   private var expandedBrowser: String? = null
   private lateinit var list: LinearLayout
+  private val scriptSearch = ScriptSearch()
   private lateinit var search: EditText
   private lateinit var heading: TextView
   private lateinit var summary: TextView
@@ -505,9 +506,11 @@ class ScriptManagerActivity : HubActivity() {
         if (isFinishing || isDestroyed || !progress.isShowing) return@runOnUiThread
         progress.dismiss()
         result.onFailure(::failed).onSuccess { module ->
+          val previous = prefs.getString("source:${module.id}",null)
+          val suggestions = NetworkModule.suggestedHosts(module.hosts, previous)
           val domains = EditText(this).apply {
             hint = "网页域名、接口域名，用逗号分隔"
-            setText(module.hosts.joinToString(", "))
+            setText(suggestions.joinToString(", "))
             setTextColor(ink)
             setHintTextColor(muted)
             maxLines = 4
@@ -515,8 +518,13 @@ class ScriptManagerActivity : HubActivity() {
           val preview = column().apply {
             setPadding(dp(20),dp(8),dp(20),dp(8))
             addView(label(module.formats.joinToString(" / ")+" · "+module.rules.size+" 条可用，跳过 "+module.skipped+" 条"))
-            addView(label("允许的 HTTPS 域名",15f,true),full(12,4))
+            addView(label("识别到 ${module.hosts.size} 个完整域名，已忽略 ${module.wildcardCount} 个通配符域名。"),full(6))
+            if (previous != null) addView(label("已沿用上次授权的完整域名，请核对后再更新。"),full(6))
+            addView(label("允许的 HTTPS 域名（最多 ${NetworkModule.MAX_APPROVED} 个）",15f,true),full(12,4))
             addView(domains,full())
+            if (module.hosts.isNotEmpty()) addView(action("从配置中选择域名") {
+              selectNetworkHosts(module.hosts, domains)
+            },full())
             addView(label("请同时填写网页及接口域名。仅授权可信脚本，它可读取请求和响应，并以网站权限联网。不会安装证书。"))
             addView(label("即将下载的脚本",15f,true),full(12,4))
             addView(label(module.links.joinToString("\n") { it.substringBefore('?') },13f))
@@ -536,6 +544,32 @@ class ScriptManagerActivity : HubActivity() {
         }
       }
     }.start()
+  }
+
+  private fun selectNetworkHosts(hosts: List<String>, field: EditText) {
+    val current = field.text.toString().trim()
+    val selected = if (current.isBlank()) emptyList() else
+        runCatching { NetworkModule.domains(current) }.getOrElse {
+          field.error = it.message
+          return
+        }
+    val options = (selected + hosts).distinct()
+    val checked = BooleanArray(options.size) { options[it] in selected }
+    val picker = AlertDialog.Builder(this,R.style.ScriptHubDialog)
+        .setTitle("选择域名（最多 ${NetworkModule.MAX_APPROVED} 个）")
+        .setMultiChoiceItems(options.toTypedArray(),checked) { dialog,i,value ->
+          checked[i] = value
+          if (value && checked.count { it } > NetworkModule.MAX_APPROVED) {
+            checked[i] = false
+            (dialog as AlertDialog).listView.setItemChecked(i,false)
+            Toast.makeText(this,"已达授权上限，请先取消其他域名",Toast.LENGTH_SHORT).show()
+          }
+        }.setNegativeButton("取消",null)
+        .setPositiveButton("确定") { _,_ ->
+          field.setText(options.filterIndexed { i,_ -> checked[i] }.joinToString(", "))
+          field.error = null
+        }.create()
+    picker.show()
   }
 
   private fun downloadNetwork(module: NetworkModule, approved: List<String>, failed: (Throwable) -> Unit) {
@@ -808,7 +842,7 @@ class ScriptManagerActivity : HubActivity() {
     return frame
   }
   private fun entry(name: String, detail: String, icon: ImageView, expanded: Boolean,
-      select: () -> Unit, contents: LinearLayout.() -> Unit): LinearLayout {
+      select: () -> Unit, target: String? = null, contents: LinearLayout.() -> Unit): LinearLayout {
     val item = column().apply { setBackgroundColor(surface) }
     val header = row().apply {
       minimumHeight = dp(76)
@@ -824,6 +858,13 @@ class ScriptManagerActivity : HubActivity() {
       labels.addView(label(detail,13f).apply {
         setSingleLine()
         ellipsize = android.text.TextUtils.TruncateAt.END
+      },full(4))
+      if (target != null) labels.addView(label(target,13f).apply {
+        setTextColor(accent)
+        if (!expanded) {
+          setSingleLine()
+          ellipsize = android.text.TextUtils.TruncateAt.END
+        }
       },full(4))
       addView(labels,weight())
       addView(ImageView(context).apply {
@@ -860,7 +901,7 @@ class ScriptManagerActivity : HubActivity() {
     list.removeAllViews()
     inventory.clear()
     heading.text = if (browserTab) "浏览器" else "脚本库"
-    search.hint = if (browserTab) "搜索名称或包名" else "搜索脚本或命名空间"
+    search.hint = if (browserTab) "搜索名称或包名" else "搜索脚本、命名空间或目标网址"
     segments.visibility = if (browserTab) View.GONE else View.VISIBLE
     for (i in 0 until segments.childCount) {
       val selected = i == filterIndex
@@ -913,19 +954,25 @@ class ScriptManagerActivity : HubActivity() {
         })
       }
     } else {
+      scriptSearch.retain(ids)
+      val query = ScriptSearch.Query(q)
+      var shown = 0
+      var byTarget = 0
       for (id in ids) {
-        if (!id.contains(q,true) || (filterIndex == 1 && id !in active) ||
+        if ((filterIndex == 1 && id !in active) ||
             (filterIndex == 2 && id in active) ||
             (filterIndex == 3 && !id.startsWith(NetworkModule.PREFIX))) continue
         val source = prefs.getString("source:$id","").orEmpty()
-        val version = source.lineSequence().take(120).firstOrNull { it.trimStart().startsWith("// @version ") }
-            ?.substringAfter("@version")?.trim()
+        val hit = scriptSearch.find(id,source,query) ?: continue
+        shown++
+        if (hit.rule != null) byTarget++
+        val version = hit.version
         val name = id.substringAfterLast(':')
         val count = browsers.count { enabled(it,id) }
         val detail = (if (id.startsWith(NetworkModule.PREFIX)) "网络 · " else "") + (if (count == 0) "未启用" else "已在 $count 个浏览器启用") +
             "  ·  " + (version?.let { "v$it" } ?: id.substringBeforeLast(':'))
         val open = expandedScript == id
-        val item = entry(name,detail,scriptIcon(id),open,{ expandedScript = if (open) null else id }) {
+        val item = entry(name,detail,scriptIcon(id),open,{ expandedScript = if (open) null else id },hit.rule) {
           addView(label(id.substringBeforeLast(':'),13f).apply {
             maxLines = 2
             ellipsize = android.text.TextUtils.TruncateAt.END
@@ -955,6 +1002,7 @@ class ScriptManagerActivity : HubActivity() {
         }
         addItem(swipeCard(id,item))
       }
+      if (q.isNotEmpty()) summary.text = "找到 $shown 个脚本  ·  目标规则匹配 $byTarget 个"
     }
     if (group.childCount == 0) {
       val empty = column().apply {

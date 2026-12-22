@@ -31,6 +31,33 @@ class NetworkModuleTest {
     assertFalse(source.contains("// @require"))
   }
 
+  @Test fun largeQuantumultHostListsAreNotSilentlyTruncatedOrAutoApproved() {
+    val hosts = (1..30).map { "cdn$it.example" }
+    val entries = hosts.joinToString(", ") { "$it, *.$it" }
+    val mod = NetworkModule.parse(sample.substringBefore("hostname") + "hostname = $entries",origin)
+    assertEquals(hosts,mod.hosts)
+    assertEquals(30,mod.wildcardCount)
+    assertTrue(NetworkModule.suggestedHosts(mod.hosts,null).isEmpty())
+    assertThrows(IllegalArgumentException::class.java) { NetworkModule.domains(hosts.joinToString()) }
+    val approved = listOf(hosts.last(),"manual.example")
+    val compiled = mod.compile("function(config){}",approved,mapOf(mod.links.single() to "ok"))
+    assertEquals(approved,NetworkModule.suggestedHosts(listOf("other.example"),compiled))
+    val index = ScriptSearch()
+    assertNotNull(index.find(mod.id,compiled,ScriptSearch.Query(hosts.last())))
+    assertNull(index.find(mod.id,compiled,ScriptSearch.Query(hosts.first())))
+  }
+
+  @Test fun standaloneHostnameAndCommentsAreHandled() {
+    val qx = "hostname = a.example,\tb.example, *.example # ignore.example"
+    for (head in listOf("", "[rewrite_local]\n")) {
+      val module = NetworkModule.parse(head + qx + "\n^https://a.example url script-request-header ./test.js",origin)
+      assertEquals(listOf("a.example","b.example"),module.hosts)
+      assertEquals(1,module.wildcardCount)
+      assertEquals(0,module.skipped)
+      assertEquals(module.hosts,NetworkModule.suggestedHosts(module.hosts,null))
+    }
+  }
+
   @Test fun loonAndSurgeAndShadowrocket() {
     val mod = NetworkModule.parse("""
       [Script]

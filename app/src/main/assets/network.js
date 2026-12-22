@@ -35,16 +35,22 @@ function installNetworkModule(config) {
         let rules;
         onmessage = ({data}) => {
           if (data.rules) {
-            rules = data.rules.map(pattern => {
-              try { return new RegExp(pattern); } catch { return null; }
+            const invalid = [];
+            rules = data.rules.map((pattern,i) => {
+              try { return new RegExp(pattern); }
+              catch { invalid.push(i+1); return null; }
             });
+            if (invalid.length) postMessage({invalid});
             return;
           }
           const hits = [];
           rules.forEach((re,i) => { if (re && re.test(data.url)) hits.push(i); });
           postMessage({id:data.id, hits});
         };`]);
-      worker.onmessage = ({data}) => pending.get(data.id)?.(data.hits);
+      worker.onmessage = ({data}) => {
+        if (data.invalid) log("invalid pattern in rule(s) " + data.invalid.join(", "));
+        else pending.get(data.id)?.(data.hits);
+      };
       worker.onerror = stop;
       worker.postMessage({rules:rules.map(r => r.pattern)});
     } catch { stop(); }
@@ -187,7 +193,10 @@ function installNetworkModule(config) {
     let changed = false;
     for (const {mod,rule} of hits) {
       if (!allowed(mod,req.url) || (res && !allowed(mod,res.url))) continue;
-      if (rule.body && (typeof body !== "string" || size(body) > rule.limit)) continue;
+      if (rule.body && (typeof body !== "string" || size(body) > rule.limit)) {
+        log(rule.phase + (typeof body === "string" ? " skipped: body too large" : " skipped: body unavailable"));
+        continue;
+      }
       const view = {...target};
       if (rule.body) view.body = body;
       const patch = await execute(mod,rule,res ? req : view,res ? view : undefined);

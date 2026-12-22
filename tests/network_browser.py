@@ -21,7 +21,8 @@ with sync_playwright() as pw:
     page = browser.new_page()
     page.set_default_timeout(6000)
     page.on('pageerror', lambda error: print('Error', error))
-    page.on('console', lambda msg: print(msg.text))
+    logs = []
+    page.on('console', lambda msg: logs.append(msg.text))
     page.route('**/*', route)
     page.goto('https://site.test/')
     scripts = [
@@ -33,6 +34,7 @@ with sync_playwright() as pw:
         ('response', '/fail', 'throw Error("expected")'),
         ('response', '/slow', 'while(true) {}'),
         ('response', '/extra', '''$task.fetch("https://site.test/sub").then(r=>$done({body:r.body}))'''),
+        ('response', '[invalid', '$done({})'),
         ('response', '/tiny', '$done({body:"unexpected"})'),
     ]
     config = {'id':'test', 'hosts':['site.test'], 'rules':[
@@ -60,6 +62,8 @@ with sync_playwright() as pw:
     for path in ['/fail','/slow','/plain','/tiny','https://other.test/echo','/extra']:
         reply = page.evaluate('async path=>await (await fetch(path)).json()', path)
         assert reply['value'] == 1, reply
+    assert any('invalid pattern in rule(s) 6' in msg for msg in logs), logs
+    assert any('response skipped: body too large' in msg for msg in logs), logs
     assert 'https://site.test/sub' in calls
     assert calls.count('https://site.test/slow') == calls.count('https://site.test/fail') == 1
     page.evaluate('''() => { const x = new XMLHttpRequest(); x.open("POST","/echo"); x.send("abort"); x.abort(); }''')
