@@ -112,4 +112,19 @@ class NetworkModuleTest {
     }
     assertFalse(isScriptPath("unrelated.conf"))
   }
+
+  @Test fun qxTrailingCommentsPreserveUrlAndFlags() {
+    val mod = NetworkModule.parse("""
+      [rewrite_local]
+      (?i)^https://site\.example/api url script-response-body ./res.js?v=2 # test
+      ^https://site\.example url script-request-header ./req.js ; test
+      ^https://site\.example url script-response-header ./meta.js // test
+      [mitm]
+      hostname = site.example
+    """.trimIndent(), origin)
+    assertEquals(3, mod.rules.size)
+    assertEquals("https://cdn.example/demo/res.js?v=2", mod.links.first())
+    assertTrue(mod.rules.first().pattern.startsWith("(?i)"))
+    assertEquals(listOf(true, false, false), mod.rules.map { it.body })
+  }
 }

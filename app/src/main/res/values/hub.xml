@@ -86,7 +86,7 @@
     <string name="hub_invalid_script">"Invalid script"</string>
     <string name="hub_missing_metadata_or_match_rules">"Missing metadata or match rules"</string>
     <string name="hub_this_network_script_version_is_already">"This network script version is already installed"</string>
-    <string name="hub_network_script_review_the_source_it">"Network script · Review the source. It can read and modify matching requests and responses.\n"</string>
+    <string name="hub_network_script_review_the_source_it">"Network (experimental) · Review the source. It can read and modify matching requests and responses.\n"</string>
     <string name="hub_update_script">"Update script"</string>
     <string name="hub_replace_this_script_browser_assignments_and">"Replace this script? Browser assignments and status are kept. You can roll back."</string>
     <string name="hub_replace_source_with">"Replace source with "</string>
@@ -126,7 +126,7 @@
     <string name="hub_check_lsposed_scope">"\nCheck LSPosed scope"</string>
     <string name="hub_open_browser">"Open browser"</string>
     <string name="hub_browser_logs">"Browser logs"</string>
-    <string name="hub_network_alt">"Network · "</string>
+    <string name="hub_network_alt">"Network (experimental) · "</string>
     <string name="hub_enabled_in_browsers">"Enabled in %1$s browsers"</string>
     <string name="hub_no_browsers_available_to_assign">"No browsers available to assign"</string>
     <string name="hub_installed">" · Installed"</string>
@@ -213,4 +213,5 @@
     <string name="hub_share_diagnostics">"Share diagnostics"</string>
     <string name="hub_language">"Language"</string>
     <string name="hub_follow_system">"Follow system"</string>
+    <string name="hub_qx_experimental">Quantumult X · Network (experimental)</string>
 </resources>

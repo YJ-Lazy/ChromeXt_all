@@ -37,7 +37,11 @@ function installNetworkModule(config) {
           if (data.rules) {
             const invalid = [];
             rules = data.rules.map((pattern,i) => {
-              try { return new RegExp(pattern); }
+              try {
+                // JavaScript does not accept PCRE-style leading mode switches.
+                const flags = pattern.match(/^[(][?]([ims]+)[)]/);
+                return flags ? new RegExp(pattern.slice(flags[0].length), flags[1]) : new RegExp(pattern);
+              }
               catch { invalid.push(i+1); return null; }
             });
             if (invalid.length) postMessage({invalid});
@@ -211,8 +215,8 @@ function installNetworkModule(config) {
       if (!res && patch.url && allowed(mod,patch.url) && new URL(patch.url).origin === new URL(req.url).origin) {
         req.url = new URL(patch.url).href;
       }
-      if (res && patch.status) {
-        const code = Number(String(patch.status).match(/\b[2-5]\d\d\b/)?.[0]);
+      if (res && (patch.status || patch.statusCode)) {
+        const code = Number(String(patch.status || patch.statusCode).match(/\b[2-5]\d\d\b/)?.[0]);
         if (code) res.status = res.statusCode = code;
       }
     }
@@ -283,6 +287,8 @@ function installNetworkModule(config) {
     if (state.patched) {
       delete xhr.response;
       delete xhr.responseText;
+      delete xhr.status;
+      delete xhr.statusText;
     }
   }
   proto.open = function(method,url,async = true,...rest) {
@@ -311,11 +317,18 @@ function installNetworkModule(config) {
           .filter(h=>h.includes(":")).map(h=>[h.slice(0,h.indexOf(":")),h.slice(h.indexOf(":")+1).trim()]));
         const res = {url:href,headers,status:this.status,statusCode:this.status};
         await apply(hits,req,res,body);
-        if (states.get(this) !== state || res.body === undefined) return;
-        const value = json ? JSON.parse(res.body) : res.body;
-        Object.defineProperty(this,"response",{configurable:true,value});
-        state.patched = true;
-        if (!json) Object.defineProperty(this,"responseText",{configurable:true,value});
+        if (states.get(this) !== state) return;
+        if (res.body !== undefined) {
+          const value = json ? JSON.parse(res.body) : res.body;
+          Object.defineProperty(this,"response",{configurable:true,value});
+          state.patched = true;
+          if (!json) Object.defineProperty(this,"responseText",{configurable:true,value});
+        }
+        if (res.status !== this.status) {
+          Object.defineProperty(this,"status",{configurable:true,value:res.status});
+          state.patched = true;
+          Object.defineProperty(this,"statusText",{configurable:true,value:""});
+        }
       })().catch(()=>log("XHR response fallback")).finally(()=>{
         state.complete = true;
         for (const item of state.queued) {

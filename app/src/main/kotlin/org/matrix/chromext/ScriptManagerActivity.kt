@@ -517,7 +517,7 @@ class ScriptManagerActivity : HubActivity() {
           }
           val preview = column().apply {
             setPadding(dp(20),dp(8),dp(20),dp(8))
-            addView(label(module.formats.joinToString(" / ")+" · "+module.rules.size+getString(R.string.hub_usable_skipped)+module.skipped+getString(R.string.hub_items)))
+            addView(label(module.formats.joinToString(" / ") { if (it == "Quantumult X") getString(R.string.hub_qx_experimental) else it }+" · "+module.rules.size+getString(R.string.hub_usable_skipped)+module.skipped+getString(R.string.hub_items)))
             addView(label(getString(R.string.hub_found_exact_domains_ignored_wildcard_domains, module.hosts.size, module.wildcardCount)),full(6))
             if (previous != null) addView(label(getString(R.string.hub_review_previously_approved_domains_before_updating)),full(6))
             addView(label(getString(R.string.hub_allowed_https_domains_max, NetworkModule.MAX_APPROVED),15f,true),full(12,4))

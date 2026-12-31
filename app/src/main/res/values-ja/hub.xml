@@ -86,7 +86,7 @@
     <string name="hub_invalid_script">"無効なスクリプト"</string>
     <string name="hub_missing_metadata_or_match_rules">"メタデータまたは一致ルールがありません"</string>
     <string name="hub_this_network_script_version_is_already">"同じバージョンがインストール済みです"</string>
-    <string name="hub_network_script_review_the_source_it">"通信スクリプト · ソースを確認してください。対象サイトの要求と応答の読み取りや変更が可能です。\n"</string>
+    <string name="hub_network_script_review_the_source_it">"通信（試験版） · ソースを確認してください。対象サイトの要求と応答の読み取りや変更が可能です。\n"</string>
     <string name="hub_update_script">"スクリプトを更新"</string>
     <string name="hub_replace_this_script_browser_assignments_and">"置き換えますか？ブラウザ設定と有効状態は保持され、元に戻せます。"</string>
     <string name="hub_replace_source_with">"ソースを変更 → "</string>
@@ -126,7 +126,7 @@
     <string name="hub_check_lsposed_scope">"\nLSPosed の適用範囲を確認してください"</string>
     <string name="hub_open_browser">"ブラウザを開く"</string>
     <string name="hub_browser_logs">"ブラウザログ"</string>
-    <string name="hub_network_alt">"通信 · "</string>
+    <string name="hub_network_alt">"通信（試験版） · "</string>
     <string name="hub_enabled_in_browsers">"%1$s 件のブラウザで有効"</string>
     <string name="hub_no_browsers_available_to_assign">"割り当て可能なブラウザがありません"</string>
     <string name="hub_installed">" · 導入済み"</string>
@@ -213,4 +213,5 @@
     <string name="hub_share_diagnostics">"診断ログを共有"</string>
     <string name="hub_language">"言語"</string>
     <string name="hub_follow_system">"システム設定に従う"</string>
+    <string name="hub_qx_experimental">Quantumult X · 通信（試験版）</string>
 </resources>

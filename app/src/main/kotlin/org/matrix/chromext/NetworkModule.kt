@@ -53,7 +53,7 @@ internal data class NetworkModule(
     const val PREFIX = "ScriptHub.Network:"
     private const val MAX = 1024 * 1024
     private val domain = Regex("""(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?""")
-    private val qx = Regex("""(\S+)\s+url\s+script-(request|response)-(body|header)\s+(\S+)""", RegexOption.IGNORE_CASE)
+    private val qx = Regex("""(\S+)\s+url\s+script-(request|response)-(body|header)\s+(\S+)(?:\s+(?:#|;|//).*)?""", RegexOption.IGNORE_CASE)
     private val loon = Regex("""http-(request|response)\s+(\S+)\s+(.+)""", RegexOption.IGNORE_CASE)
     private val params = Regex("""(?:^|,)\s*([\w-]+)\s*=\s*("(?:\\.|[^"\\])*"|'[^']*'|.*?)(?=,\s*[\w-]+\s*=|$)""")
     private fun fingerprint(value: String) = MessageDigest.getInstance("SHA-256")

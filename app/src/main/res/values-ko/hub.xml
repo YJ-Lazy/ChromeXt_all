@@ -86,7 +86,7 @@
     <string name="hub_invalid_script">"잘못된 스크립트"</string>
     <string name="hub_missing_metadata_or_match_rules">"메타데이터 또는 일치 규칙이 없습니다"</string>
     <string name="hub_this_network_script_version_is_already">"이미 설치된 네트워크 스크립트 버전입니다"</string>
-    <string name="hub_network_script_review_the_source_it">"네트워크 스크립트 · 소스를 확인하세요. 대상 사이트의 요청과 응답을 읽고 변경할 수 있습니다.\n"</string>
+    <string name="hub_network_script_review_the_source_it">"네트워크(실험적) · 소스를 확인하세요. 대상 사이트의 요청과 응답을 읽고 변경할 수 있습니다.\n"</string>
     <string name="hub_update_script">"스크립트 업데이트"</string>
     <string name="hub_replace_this_script_browser_assignments_and">"교체할까요? 브라우저 지정과 활성 상태가 유지되며 이전 버전으로 복원할 수 있습니다."</string>
     <string name="hub_replace_source_with">"소스 교체 → "</string>
@@ -126,7 +126,7 @@
     <string name="hub_check_lsposed_scope">"\nLSPosed 범위를 확인하세요"</string>
     <string name="hub_open_browser">"브라우저 열기"</string>
     <string name="hub_browser_logs">"브라우저 로그"</string>
-    <string name="hub_network_alt">"네트워크 · "</string>
+    <string name="hub_network_alt">"네트워크(실험적) · "</string>
     <string name="hub_enabled_in_browsers">"브라우저 %1$s개에서 활성화"</string>
     <string name="hub_no_browsers_available_to_assign">"지정 가능한 브라우저가 없습니다"</string>
     <string name="hub_installed">" · 설치됨"</string>
@@ -213,4 +213,5 @@
     <string name="hub_share_diagnostics">"진단 로그 공유"</string>
     <string name="hub_language">"언어"</string>
     <string name="hub_follow_system">"시스템 설정 따르기"</string>
+    <string name="hub_qx_experimental">Quantumult X · 네트워크(실험적)</string>
 </resources>

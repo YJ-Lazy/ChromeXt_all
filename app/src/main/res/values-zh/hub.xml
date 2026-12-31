@@ -86,7 +86,7 @@
     <string name="hub_invalid_script">"无效脚本"</string>
     <string name="hub_missing_metadata_or_match_rules">"缺少用户脚本元数据或匹配规则"</string>
     <string name="hub_this_network_script_version_is_already">"当前网络脚本已是此版本"</string>
-    <string name="hub_network_script_review_the_source_it">"网络脚本 · 仅信任已检查的源码。可读取和改写匹配网站的请求与响应。\n"</string>
+    <string name="hub_network_script_review_the_source_it">"网络（实验性） · 仅信任已检查的源码。可读取和改写匹配网站的请求与响应。\n"</string>
     <string name="hub_update_script">"更新已有脚本"</string>
     <string name="hub_replace_this_script_browser_assignments_and">"确认替换当前脚本？保留浏览器分配及启用状态，可回退上一版。"</string>
     <string name="hub_replace_source_with">"覆盖源码为 "</string>
@@ -126,7 +126,7 @@
     <string name="hub_check_lsposed_scope">"\n请检查 LSPosed 作用域"</string>
     <string name="hub_open_browser">"打开浏览器"</string>
     <string name="hub_browser_logs">"适配日志"</string>
-    <string name="hub_network_alt">"网络 · "</string>
+    <string name="hub_network_alt">"网络（实验性） · "</string>
     <string name="hub_enabled_in_browsers">"已在 %1$s 个浏览器启用"</string>
     <string name="hub_no_browsers_available_to_assign">"尚未发现可分配的浏览器"</string>
     <string name="hub_installed">" · 已安装"</string>
@@ -213,4 +213,5 @@
     <string name="hub_share_diagnostics">"分享诊断日志"</string>
     <string name="hub_language">"语言"</string>
     <string name="hub_follow_system">"跟随系统"</string>
+    <string name="hub_qx_experimental">Quantumult X · 网络（实验性）</string>
 </resources>
