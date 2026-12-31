@@ -53,7 +53,7 @@
         <activity
             android:name=".DiagnosticsActivity"
             android:windowSoftInputMode="adjustResize"
-            android:label="ScriptHub 诊断日志" android:exported="false" />
+            android:label="@string/hub_scripthub_diagnostics" android:exported="false" />
         <activity
             android:name=".OpenInChrome"
             android:label="@string/view_in_chrome"

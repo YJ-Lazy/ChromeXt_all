@@ -15,6 +15,15 @@ import android.widget.*
 
 /** Shared native controls for the two ScriptHub activities. Never applied to host apps. */
 abstract class HubActivity : Activity() {
+  override fun attachBaseContext(base: android.content.Context) {
+    val tag = base.getSharedPreferences("scripthub_ui", 0).getString("language", "")
+    val context = if (tag.isNullOrEmpty()) base else {
+      val override = Configuration().apply { setLocale(java.util.Locale.forLanguageTag(tag)) }
+      base.createConfigurationContext(override)
+    }
+    super.attachBaseContext(context)
+  }
+
   protected val dark get() = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
   protected fun tone(light: String, night: String) = Color.parseColor(if (dark) night else light)
   protected val canvasColor get() = tone("#F2F2F7", "#000000")

@@ -43,7 +43,7 @@ class ScriptManagerActivity : HubActivity() {
     val brand = row().apply {
       minimumHeight = dp(46)
       background = touch(Color.TRANSPARENT)
-      contentDescription = "ScriptHub 共享配置状态"
+      contentDescription = getString(R.string.hub_scripthub_shared_settings)
       isFocusable = true
       addView(ImageView(context).apply { setImageResource(R.mipmap.ic_launcher) },
           LinearLayout.LayoutParams(dp(30),dp(30)).apply { marginEnd = dp(7) })
@@ -56,9 +56,9 @@ class ScriptManagerActivity : HubActivity() {
       }
     }
     tools.addView(brand, weight())
-    tools.addView(tool("sliders","手势设置") { gestureSettings() })
-    tools.addView(tool("upload","导出脚本") { selectExport() })
-    tools.addView(tool("plus","导入脚本", Color.WHITE) { chooseImport() }.apply {
+    tools.addView(tool("sliders",getString(R.string.hub_settings)) { showSettings() })
+    tools.addView(tool("upload",getString(R.string.hub_export_scripts)) { selectExport() })
+    tools.addView(tool("plus",getString(R.string.hub_import_scripts), Color.WHITE) { chooseImport() }.apply {
       background = android.graphics.drawable.InsetDrawable(touch(primaryFill,18),dp(5))
     })
     body.addView(tools, full(0,8))
@@ -83,7 +83,7 @@ class ScriptManagerActivity : HubActivity() {
       setText(state?.getString("query").orEmpty())
     }
     searchBox.addView(search,weight())
-    val clear = tool("clear","清除搜索",muted) { search.setText("") }
+    val clear = tool("clear",getString(R.string.hub_clear_search),muted) { search.setText("") }
     clear.visibility = if (search.text.isEmpty()) View.INVISIBLE else View.VISIBLE
     searchBox.addView(clear)
     body.addView(searchBox,full(0,13))
@@ -91,7 +91,7 @@ class ScriptManagerActivity : HubActivity() {
       background = panel(soft,12)
       setPadding(dp(3),dp(3),dp(3),dp(3))
     }
-    listOf("全部","已启用","未启用","网络").forEachIndexed { index, name ->
+    listOf(getString(R.string.hub_all),getString(R.string.hub_enabled),getString(R.string.hub_disabled),getString(R.string.hub_network)).forEachIndexed { index, name ->
       segments.addView(label(name,14f).apply {
         gravity = Gravity.CENTER
         minHeight = dp(38)
@@ -137,9 +137,9 @@ class ScriptManagerActivity : HubActivity() {
       if (search.text.isNotEmpty()) search.setText("") else refresh()
       scroll.scrollTo(0,0)
     }
-    tab("脚本") { selectTab(false) }
-    tab("浏览器") { selectTab(true) }
-    tab("日志") { openLogs() }
+    tab(getString(R.string.hub_scripts)) { selectTab(false) }
+    tab(getString(R.string.hub_browsers)) { selectTab(true) }
+    tab(getString(R.string.hub_logs)) { openLogs() }
     fun showRepository(saved: Bundle?) {
       if (inRepository) return
       inRepository = true
@@ -152,7 +152,7 @@ class ScriptManagerActivity : HubActivity() {
       panel.view.requestFocus()
       refresh()
     }
-    tab("仓库") { showRepository(null) }
+    tab(getString(R.string.hub_catalog)) { showRepository(null) }
     root.addView(nav, full())
     search.addTextChangedListener(object : android.text.TextWatcher {
       override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
@@ -204,8 +204,8 @@ class ScriptManagerActivity : HubActivity() {
     outState.putBoolean("exportPending", exportData != null)
   }
   private fun chooseImport() {
-    AlertDialog.Builder(this,R.style.ScriptHubDialog).setTitle("导入脚本")
-      .setItems(arrayOf("网址或粘贴源码","本地文件（网络配置请单选）")) { _,i ->
+    AlertDialog.Builder(this,R.style.ScriptHubDialog).setTitle(getString(R.string.hub_import_scripts))
+      .setItems(arrayOf(getString(R.string.hub_url_or_pasted_code),getString(R.string.hub_local_files_one_network_config_at))) { _,i ->
         if (i == 0) importDialog() else startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
           addCategory(Intent.CATEGORY_OPENABLE); type = "*/*"; putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true)
         }, 701)
@@ -213,12 +213,12 @@ class ScriptManagerActivity : HubActivity() {
   }
   private fun selectExport() {
     val items = ids()
-    if (items.isEmpty()) { Toast.makeText(this,"暂无可导出的脚本",Toast.LENGTH_SHORT).show(); return }
+    if (items.isEmpty()) { Toast.makeText(this,getString(R.string.hub_no_scripts_to_export),Toast.LENGTH_SHORT).show(); return }
     val selected = BooleanArray(items.size)
-    val dialog = AlertDialog.Builder(this,R.style.ScriptHubDialog).setTitle("选择导出脚本")
+    val dialog = AlertDialog.Builder(this,R.style.ScriptHubDialog).setTitle(getString(R.string.hub_select_scripts_to_export))
       .setMultiChoiceItems(items.map { it.substringAfterLast(':') }.toTypedArray(),selected) { _,i,v -> selected[i]=v }
-      .setNeutralButton("全选",null).setNegativeButton("取消",null)
-      .setPositiveButton("导出",null).create()
+      .setNeutralButton(getString(R.string.hub_select_all),null).setNegativeButton(getString(R.string.hub_cancel),null)
+      .setPositiveButton(getString(R.string.hub_export),null).create()
     dialog.setOnShowListener {
       dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
         val value = !selected.all { it }
@@ -226,10 +226,10 @@ class ScriptManagerActivity : HubActivity() {
       }
       dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
         val sources = items.filterIndexed { i,_ -> selected[i] }.mapNotNull { prefs.getString("source:$it",null) }
-        if (sources.isEmpty()) { Toast.makeText(this,"请选择脚本",Toast.LENGTH_SHORT).show(); return@setOnClickListener }
+        if (sources.isEmpty()) { Toast.makeText(this,getString(R.string.hub_select_scripts_first),Toast.LENGTH_SHORT).show(); return@setOnClickListener }
         val single = sources.size == 1
         val data = if (single) sources.first() else org.json.JSONObject().put("format","ScriptHub-scripts-v1").put("scripts",JSONArray(sources)).toString()
-        if (data.toByteArray(Charsets.UTF_8).size > 16*1024*1024) { Toast.makeText(this,"备份过大，请分批导出",Toast.LENGTH_LONG).show(); return@setOnClickListener }
+        if (data.toByteArray(Charsets.UTF_8).size > 16*1024*1024) { Toast.makeText(this,getString(R.string.hub_backup_too_large_export_in_batches),Toast.LENGTH_LONG).show(); return@setOnClickListener }
         exportData = data
         dialog.dismiss()
         startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
@@ -256,10 +256,10 @@ class ScriptManagerActivity : HubActivity() {
       val payload = exportData; exportData = null
       val uri = data?.data
       if (resultCode != RESULT_OK || uri == null) return
-      if (payload == null) { Toast.makeText(this,"导出会话已失效，请重试",Toast.LENGTH_LONG).show(); return }
+      if (payload == null) { Toast.makeText(this,getString(R.string.hub_export_expired_try_again),Toast.LENGTH_LONG).show(); return }
       Thread {
         val result = runCatching { requireNotNull(contentResolver.openOutputStream(uri,"wt")).use { it.write(payload.toByteArray(Charsets.UTF_8)) } }
-        runOnUiThread { Toast.makeText(this,if(result.isSuccess) "导出成功" else "导出失败",Toast.LENGTH_LONG).show() }
+        runOnUiThread { Toast.makeText(this,if(result.isSuccess) getString(R.string.hub_exported) else getString(R.string.hub_export_failed),Toast.LENGTH_LONG).show() }
       }.start()
     }
     if (requestCode != 701 || resultCode != RESULT_OK || data == null) return
@@ -276,7 +276,7 @@ class ScriptManagerActivity : HubActivity() {
             val out = java.io.ByteArrayOutputStream(); val buffer = ByteArray(8192)
             while(true) {
               val n = stream.read(buffer); if(n < 0) break
-              require(total+n <= 16*1024*1024) { "备份大小超限" }
+              require(total+n <= 16*1024*1024) { getString(R.string.hub_backup_exceeds_size_limit) }
               total += n; out.write(buffer,0,n)
             }; out.toByteArray()
           }
@@ -302,11 +302,11 @@ class ScriptManagerActivity : HubActivity() {
       runOnUiThread {
         if(isFinishing || isDestroyed) return@runOnUiThread
         val items = candidates.keys.toList()
-        if(items.isEmpty()) { Toast.makeText(this,"没有可导入的新脚本，跳过 $skipped 项",Toast.LENGTH_LONG).show(); return@runOnUiThread }
+        if(items.isEmpty()) { Toast.makeText(this,getString(R.string.hub_no_new_scripts_skipped, skipped),Toast.LENGTH_LONG).show(); return@runOnUiThread }
         val selected = BooleanArray(items.size) { true }
-        AlertDialog.Builder(this,R.style.ScriptHubDialog).setTitle("选择导入脚本（跳过 $skipped 项）")
+        AlertDialog.Builder(this,R.style.ScriptHubDialog).setTitle(getString(R.string.hub_select_scripts_skipped, skipped))
           .setMultiChoiceItems(items.toTypedArray(),selected) { _,i,v -> selected[i]=v }
-          .setNegativeButton("取消",null).setPositiveButton("导入（默认不启用）") { _,_ ->
+          .setNegativeButton(getString(R.string.hub_cancel),null).setPositiveButton(getString(R.string.hub_import_as_inactive)) { _,_ ->
             val edit = prefs.edit(); var count = 0
             items.forEachIndexed { i,id ->
               if(selected[i] && !prefs.contains("source:$id")) { edit.putString("source:$id",candidates.getValue(id)); count++ }
@@ -314,36 +314,36 @@ class ScriptManagerActivity : HubActivity() {
             edit.apply()
             org.matrix.chromext.utils.LogRecorder.writeLocal(this,"INFO","[CX-IMPORT] local backup imported $count scripts")
             leaveRepository(); browserTab=false; filterIndex=0; search.setText(""); refresh(); scroll.scrollTo(0,0)
-            Toast.makeText(this,"已导入 $count 个脚本，请选择适用浏览器",Toast.LENGTH_LONG).show()
+            Toast.makeText(this,getString(R.string.hub_imported_select_browsers, count),Toast.LENGTH_LONG).show()
           }.show()
       }
     }.start()
   }
 
   private fun importDialog() {
-    val input = EditText(android.view.ContextThemeWrapper(this,R.style.ScriptHubDialog)).apply { background=panel(soft,14); setTextColor(ink); setHintTextColor(muted); setPadding(dp(14),dp(12),dp(14),dp(12)); hint = "脚本链接或目标网站"; setSingleLine(true); inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI }
-    AlertDialog.Builder(this,R.style.ScriptHubDialog).setTitle("网址导入").setView(column().apply { setPadding(dp(24),dp(12),dp(24),dp(8)); addView(input,LinearLayout.LayoutParams(-1,-2)) })
-      .setMessage("支持用户脚本和网络配置（Quantumult X、Loon、Surge、Shadowrocket、Stash）。网络脚本仅处理浏览器网页内的请求。")
-      .setNegativeButton("取消",null).setNeutralButton("粘贴源码") { _,_ ->
-        val source=EditText(this).apply { minLines=5; hint="用户脚本或网络配置"; inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE }
-        AlertDialog.Builder(this,R.style.ScriptHubDialog).setTitle("粘贴脚本源码").setView(source).setNegativeButton("取消",null).setPositiveButton("导入") { _,_ ->
+    val input = EditText(android.view.ContextThemeWrapper(this,R.style.ScriptHubDialog)).apply { background=panel(soft,14); setTextColor(ink); setHintTextColor(muted); setPadding(dp(14),dp(12),dp(14),dp(12)); hint = getString(R.string.hub_script_url_or_target_site); setSingleLine(true); inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI }
+    AlertDialog.Builder(this,R.style.ScriptHubDialog).setTitle(getString(R.string.hub_import_from_url)).setView(column().apply { setPadding(dp(24),dp(12),dp(24),dp(8)); addView(input,LinearLayout.LayoutParams(-1,-2)) })
+      .setMessage(getString(R.string.hub_supports_userscripts_and_network_configs_quantumult))
+      .setNegativeButton(getString(R.string.hub_cancel),null).setNeutralButton(getString(R.string.hub_paste_code)) { _,_ ->
+        val source=EditText(this).apply { minLines=5; hint=getString(R.string.hub_userscript_or_network_config); inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE }
+        AlertDialog.Builder(this,R.style.ScriptHubDialog).setTitle(getString(R.string.hub_paste_script_source)).setView(source).setNegativeButton(getString(R.string.hub_cancel),null).setPositiveButton(getString(R.string.hub_import)) { _,_ ->
           val value=source.text.toString().removePrefix("\uFEFF")
-          if(value.toByteArray(Charsets.UTF_8).size<=ScriptPolicyProvider.MAX_SOURCE) previewImport(value) else Toast.makeText(this,"脚本超过 5 MiB",Toast.LENGTH_LONG).show()
+          if(value.toByteArray(Charsets.UTF_8).size<=ScriptPolicyProvider.MAX_SOURCE) previewImport(value) else Toast.makeText(this,getString(R.string.hub_script_exceeds_mib),Toast.LENGTH_LONG).show()
         }.show()
       }
-      .setPositiveButton("解析并导入") { _,_ -> downloadScript(input.text.toString()) }.show()
+      .setPositiveButton(getString(R.string.hub_parse_and_import)) { _,_ -> downloadScript(input.text.toString()) }.show()
   }
   private fun searchSite(value: String) {
     val site = android.net.Uri.parse(if (value.contains("://")) value else "https://$value").host.orEmpty()
-    if (site.isBlank()) { Toast.makeText(this,"请输入有效网站",Toast.LENGTH_SHORT).show(); return }
+    if (site.isBlank()) { Toast.makeText(this,getString(R.string.hub_enter_a_valid_site),Toast.LENGTH_SHORT).show(); return }
     val url = "https://greasyfork.org/zh-CN/scripts/by-site/" + android.net.Uri.encode(site)
     runCatching { startActivity(Intent(Intent.ACTION_VIEW,android.net.Uri.parse(url))) }
-      .onFailure { Toast.makeText(this,"无法打开脚本搜索",Toast.LENGTH_SHORT).show() }
+      .onFailure { Toast.makeText(this,getString(R.string.hub_cannot_open_script_search),Toast.LENGTH_SHORT).show() }
   }
   private fun fetch(target:String, dependency:Boolean = false):String {
     var url=java.net.URL(java.net.URI(target.replace(" ","%20")).toASCIIString())
     repeat(8) {
-      require(url.protocol=="https" && url.userInfo==null) { "仅支持 HTTPS 下载" }
+      require(url.protocol=="https" && url.userInfo==null) { getString(R.string.hub_only_https_downloads_are_supported) }
       val conn=url.openConnection() as java.net.HttpURLConnection
       try {
         conn.instanceFollowRedirects=false
@@ -354,7 +354,7 @@ class ScriptManagerActivity : HubActivity() {
         val status=conn.responseCode
         if(status in listOf(301,302,303,307,308)) {
           val next = java.net.URL(url,requireNotNull(conn.getHeaderField("Location")))
-          require(!dependency || next.host.equals(url.host,true)) { "引用脚本跳转到其他域名，已停止下载" }
+          require(!dependency || next.host.equals(url.host,true)) { getString(R.string.hub_download_stopped_because_a_dependency_redirected) }
           url = next
         } else {
           if(status==429 || status>=500) throw java.io.IOException("HTTP $status")
@@ -365,17 +365,17 @@ class ScriptManagerActivity : HubActivity() {
             while(true) {
               val n=stream.read(buffer)
               if(n<0) break
-              require(out.size()+n<=ScriptPolicyProvider.MAX_SOURCE) { "脚本超过 5 MiB" }
+              require(out.size()+n<=ScriptPolicyProvider.MAX_SOURCE) { getString(R.string.hub_script_exceeds_mib) }
               out.write(buffer,0,n)
             }
           }
           val source=out.toString("UTF-8").removePrefix("\uFEFF")
-          require(dependency || source.contains("// ==UserScript==") || NetworkModule.looksLike(source)) { "返回内容不是用户脚本（可能是网页或验证页面）" }
+          require(dependency || source.contains("// ==UserScript==") || NetworkModule.looksLike(source)) { getString(R.string.hub_expected_a_userscript_a_web_or) }
           return source
         }
       } finally { conn.disconnect() }
     }
-    error("重定向次数过多")
+    error(getString(R.string.hub_too_many_redirects))
   }
 
   private fun downloadScript(value: String) {
@@ -409,7 +409,7 @@ class ScriptManagerActivity : HubActivity() {
       targets.add("https://gist.githubusercontent.com/"+parts.take(2).joinToString("/") { android.net.Uri.encode(it) }+"/raw")
     }
     if(targets.isEmpty()) targets.add(uri.toString())
-    val progress = AlertDialog.Builder(this,R.style.ScriptHubDialog).setMessage("正在下载脚本…").setCancelable(false).show()
+    val progress = AlertDialog.Builder(this,R.style.ScriptHubDialog).setMessage(getString(R.string.hub_downloading_script)).setCancelable(false).show()
     Thread {
       var resolved = raw
       val result=runCatching {
@@ -427,14 +427,14 @@ class ScriptManagerActivity : HubActivity() {
           }
           if(source!=null) break
         }
-        source ?: throw (last ?: java.io.IOException("下载失败"))
+        source ?: throw (last ?: java.io.IOException(getString(R.string.hub_download_failed)))
       }
       runOnUiThread {
         if (isFinishing || isDestroyed) return@runOnUiThread
         progress.dismiss()
         result.onSuccess { previewImport(it, resolved) }.onFailure {
           org.matrix.chromext.utils.LogRecorder.writeLocal(this,"ERROR","[CX-IMPORT] "+it.javaClass.simpleName+": "+it.message)
-          AlertDialog.Builder(this,R.style.ScriptHubDialog).setTitle("导入失败").setMessage((it.message ?: "未知错误")+"\n\n可重试，或使用浏览器下载后本地导入。").setNeutralButton("浏览器打开") { _,_ -> runCatching { startActivity(Intent(Intent.ACTION_VIEW,uri)) } }.setNegativeButton("关闭",null).setPositiveButton("重试") { _,_ -> downloadScript(raw) }.show()
+          AlertDialog.Builder(this,R.style.ScriptHubDialog).setTitle(getString(R.string.hub_import_failed)).setMessage((it.message ?: getString(R.string.hub_unknown_error))+getString(R.string.hub_retry_or_download_in_a_browser)).setNeutralButton(getString(R.string.hub_open_in_browser)) { _,_ -> runCatching { startActivity(Intent(Intent.ACTION_VIEW,uri)) } }.setNegativeButton(getString(R.string.hub_close),null).setPositiveButton(getString(R.string.hub_retry)) { _,_ -> downloadScript(raw) }.show()
         }
       }
     }.start()
@@ -465,41 +465,41 @@ class ScriptManagerActivity : HubActivity() {
     body.addView(editor,LinearLayout.LayoutParams(-1, minOf(dp(420),resources.displayMetrics.heightPixels/2)))
     fun copy(value:String) {
       if(value.toByteArray(Charsets.UTF_8).size>256*1024) {
-        Toast.makeText(this,"源码过大，请使用导出脚本保存完整文件",Toast.LENGTH_LONG).show(); return
+        Toast.makeText(this,getString(R.string.hub_source_too_large_export_to_save),Toast.LENGTH_LONG).show(); return
       }
       runCatching {
         getSystemService(android.content.ClipboardManager::class.java)
-          .setPrimaryClip(android.content.ClipData.newPlainText("脚本源码",value))
-      }.onSuccess { Toast.makeText(this,"已复制",Toast.LENGTH_SHORT).show() }
-       .onFailure { Toast.makeText(this,"复制失败，请使用导出脚本",Toast.LENGTH_LONG).show() }
+          .setPrimaryClip(android.content.ClipData.newPlainText(getString(R.string.hub_script_source),value))
+      }.onSuccess { Toast.makeText(this,getString(R.string.hub_copied),Toast.LENGTH_SHORT).show() }
+       .onFailure { Toast.makeText(this,getString(R.string.hub_copy_failed_export_instead),Toast.LENGTH_LONG).show() }
     }
     fun render() {
       editor.setText(source.substring(pages[page],pages[page+1]))
       editor.scrollTo(0,0)
-      info.text="第 ${page+1} / ${pages.size-1} 页 · 长按选择文本"
+      info.text=getString(R.string.hub_hold_to_select_text, page+1, pages.size-1)
     }
     body.addView(LinearLayout(this).apply {
-      addView(action("上一页") { if(page>0) { page--; render() } },LinearLayout.LayoutParams(0,-2,1f))
-      addView(action("下一页") { if(page<pages.size-2) { page++; render() } },LinearLayout.LayoutParams(0,-2,1f))
+      addView(action(getString(R.string.hub_previous)) { if(page>0) { page--; render() } },LinearLayout.LayoutParams(0,-2,1f))
+      addView(action(getString(R.string.hub_next)) { if(page<pages.size-2) { page++; render() } },LinearLayout.LayoutParams(0,-2,1f))
     })
-    body.addView(action("复制选中内容") {
+    body.addView(action(getString(R.string.hub_copy_selection)) {
       val a=editor.selectionStart; val b=editor.selectionEnd
       if(a>=0 && b>=0 && a!=b) copy(editor.text.substring(minOf(a,b),maxOf(a,b)))
-      else Toast.makeText(this,"请先长按选择文本",Toast.LENGTH_SHORT).show()
+      else Toast.makeText(this,getString(R.string.hub_hold_to_select_text_first),Toast.LENGTH_SHORT).show()
     })
-    body.addView(action("复制全部") { copy(source) })
+    body.addView(action(getString(R.string.hub_copy_all)) { copy(source) })
     render()
     AlertDialog.Builder(this,R.style.ScriptHubDialog).setTitle(title).setView(body)
-      .setPositiveButton(if(back==null) "关闭" else "返回") { _,_ -> back?.invoke() }
+      .setPositiveButton(if(back==null) getString(R.string.hub_close) else getString(R.string.hub_back)) { _,_ -> back?.invoke() }
       .show().window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
   }
 
   private fun importNetwork(raw: String, origin: String?) {
     fun failed(error: Throwable) {
-      AlertDialog.Builder(this,R.style.ScriptHubDialog).setTitle("网络配置导入失败")
-          .setMessage(error.message?.take(300) ?: "请检查网络配置").setPositiveButton("关闭",null).show()
+      AlertDialog.Builder(this,R.style.ScriptHubDialog).setTitle(getString(R.string.hub_network_config_import_failed))
+          .setMessage(error.message?.take(300) ?: getString(R.string.hub_check_the_network_config)).setPositiveButton(getString(R.string.hub_close),null).show()
     }
-    val progress = AlertDialog.Builder(this,R.style.ScriptHubDialog).setMessage("正在检查网络规则…").show()
+    val progress = AlertDialog.Builder(this,R.style.ScriptHubDialog).setMessage(getString(R.string.hub_checking_network_rules)).show()
     Thread {
       val result = runCatching { NetworkModule.parse(raw,origin) }
       runOnUiThread {
@@ -509,7 +509,7 @@ class ScriptManagerActivity : HubActivity() {
           val previous = prefs.getString("source:${module.id}",null)
           val suggestions = NetworkModule.suggestedHosts(module.hosts, previous)
           val domains = EditText(this).apply {
-            hint = "网页域名、接口域名，用逗号分隔"
+            hint = getString(R.string.hub_page_and_api_domains_comma_separated)
             setText(suggestions.joinToString(", "))
             setTextColor(ink)
             setHintTextColor(muted)
@@ -517,22 +517,22 @@ class ScriptManagerActivity : HubActivity() {
           }
           val preview = column().apply {
             setPadding(dp(20),dp(8),dp(20),dp(8))
-            addView(label(module.formats.joinToString(" / ")+" · "+module.rules.size+" 条可用，跳过 "+module.skipped+" 条"))
-            addView(label("识别到 ${module.hosts.size} 个完整域名，已忽略 ${module.wildcardCount} 个通配符域名。"),full(6))
-            if (previous != null) addView(label("已沿用上次授权的完整域名，请核对后再更新。"),full(6))
-            addView(label("允许的 HTTPS 域名（最多 ${NetworkModule.MAX_APPROVED} 个）",15f,true),full(12,4))
+            addView(label(module.formats.joinToString(" / ")+" · "+module.rules.size+getString(R.string.hub_usable_skipped)+module.skipped+getString(R.string.hub_items)))
+            addView(label(getString(R.string.hub_found_exact_domains_ignored_wildcard_domains, module.hosts.size, module.wildcardCount)),full(6))
+            if (previous != null) addView(label(getString(R.string.hub_review_previously_approved_domains_before_updating)),full(6))
+            addView(label(getString(R.string.hub_allowed_https_domains_max, NetworkModule.MAX_APPROVED),15f,true),full(12,4))
             addView(domains,full())
-            if (module.hosts.isNotEmpty()) addView(action("从配置中选择域名") {
+            if (module.hosts.isNotEmpty()) addView(action(getString(R.string.hub_choose_domains_from_config)) {
               selectNetworkHosts(module.hosts, domains)
             },full())
-            addView(label("请同时填写网页及接口域名。仅授权可信脚本，它可读取请求和响应，并以网站权限联网。不会安装证书。"))
-            addView(label("即将下载的脚本",15f,true),full(12,4))
+            addView(label(getString(R.string.hub_enter_both_page_and_api_domains)))
+            addView(label(getString(R.string.hub_scripts_to_download),15f,true),full(12,4))
             addView(label(module.links.joinToString("\n") { it.substringBefore('?') },13f))
-            addView(action("查看原配置") { showSource(module.name,raw) })
+            addView(action(getString(R.string.hub_view_original_config)) { showSource(module.name,raw) })
           }
           val dialog = AlertDialog.Builder(this,R.style.ScriptHubDialog).setTitle(module.name)
               .setView(ScrollView(this).apply { addView(preview) })
-              .setNegativeButton("取消",null).setPositiveButton("下载并预览",null).show()
+              .setNegativeButton(getString(R.string.hub_cancel),null).setPositiveButton(getString(R.string.hub_download_and_preview),null).show()
           dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             val approved = runCatching { NetworkModule.domains(domains.text.toString()) }.getOrElse {
               domains.error = it.message
@@ -556,16 +556,16 @@ class ScriptManagerActivity : HubActivity() {
     val options = (selected + hosts).distinct()
     val checked = BooleanArray(options.size) { options[it] in selected }
     val picker = AlertDialog.Builder(this,R.style.ScriptHubDialog)
-        .setTitle("选择域名（最多 ${NetworkModule.MAX_APPROVED} 个）")
+        .setTitle(getString(R.string.hub_select_domains_max, NetworkModule.MAX_APPROVED))
         .setMultiChoiceItems(options.toTypedArray(),checked) { dialog,i,value ->
           checked[i] = value
           if (value && checked.count { it } > NetworkModule.MAX_APPROVED) {
             checked[i] = false
             (dialog as AlertDialog).listView.setItemChecked(i,false)
-            Toast.makeText(this,"已达授权上限，请先取消其他域名",Toast.LENGTH_SHORT).show()
+            Toast.makeText(this,getString(R.string.hub_limit_reached_deselect_a_domain_first),Toast.LENGTH_SHORT).show()
           }
-        }.setNegativeButton("取消",null)
-        .setPositiveButton("确定") { _,_ ->
+        }.setNegativeButton(getString(R.string.hub_cancel),null)
+        .setPositiveButton(getString(R.string.hub_ok)) { _,_ ->
           field.setText(options.filterIndexed { i,_ -> checked[i] }.joinToString(", "))
           field.error = null
         }.create()
@@ -573,8 +573,8 @@ class ScriptManagerActivity : HubActivity() {
   }
 
   private fun downloadNetwork(module: NetworkModule, approved: List<String>, failed: (Throwable) -> Unit) {
-    val progress = AlertDialog.Builder(this,R.style.ScriptHubDialog).setMessage("正在下载引用脚本…")
-        .setNegativeButton("取消",null).show()
+    val progress = AlertDialog.Builder(this,R.style.ScriptHubDialog).setMessage(getString(R.string.hub_downloading_dependencies))
+        .setNegativeButton(getString(R.string.hub_cancel),null).show()
     val worker = Thread {
       val result = runCatching {
         var total = 0
@@ -582,12 +582,12 @@ class ScriptManagerActivity : HubActivity() {
           check(!Thread.currentThread().isInterrupted)
           val source = fetch(url,true)
           total += source.toByteArray().size
-          require(total <= 1024 * 1024) { "引用脚本合计超过 1 MiB" }
+          require(total <= 1024 * 1024) { getString(R.string.hub_dependencies_exceed_mib_in_total) }
           source
         }
         val runtime = assets.open("network.js").bufferedReader().use { it.readText() }
         val compiled = module.compile(runtime,approved,sources)
-        require(compiled.toByteArray().size <= ScriptPolicyProvider.MAX_SOURCE) { "生成脚本过大" }
+        require(compiled.toByteArray().size <= ScriptPolicyProvider.MAX_SOURCE) { getString(R.string.hub_generated_script_too_large) }
         compiled to sources.entries.joinToString("\n\n") { "// " + it.key.substringBefore('?') + "\n" + it.value }
       }
       runOnUiThread {
@@ -614,17 +614,17 @@ class ScriptManagerActivity : HubActivity() {
     fun field(key: String, fallback: String) = metadata.lastOrNull { it.first == key }?.second ?: fallback
     val matches = metadata.filter { it.first == "match" || it.first == "include" }.map { it.second }
     if (header == null || matches.isEmpty()) {
-      AlertDialog.Builder(this,R.style.ScriptHubDialog).setTitle("无效脚本").setMessage("缺少用户脚本元数据或匹配规则").setPositiveButton("关闭",null).show(); return
+      AlertDialog.Builder(this,R.style.ScriptHubDialog).setTitle(getString(R.string.hub_invalid_script)).setMessage(getString(R.string.hub_missing_metadata_or_match_rules)).setPositiveButton(getString(R.string.hub_close),null).show(); return
     }
     val name = field("name","sample").replace(":","")
     val id = field("namespace","ChromeXt")+":"+name
     val network = id.startsWith(NetworkModule.PREFIX)
     val preview = dependencyCode ?: source
     if (network && prefs.getString("source:$id",null) == source) {
-      Toast.makeText(this,"当前网络脚本已是此版本",Toast.LENGTH_SHORT).show()
+      Toast.makeText(this,getString(R.string.hub_this_network_script_version_is_already),Toast.LENGTH_SHORT).show()
       return
     }
-    val meta = if (network) "网络脚本 · 仅信任已检查的源码。可读取和改写匹配网站的请求与响应。\n" +
+    val meta = if (network) getString(R.string.hub_network_script_review_the_source_it) +
         matches.joinToString("\n") + "\n" else ""
     fun remember(edit: android.content.SharedPreferences.Editor) {
       if (!network) return
@@ -632,10 +632,10 @@ class ScriptManagerActivity : HubActivity() {
       if (origin != null) edit.putString("origin:$id",origin)
     }
     if (prefs.contains("source:$id")) {
-      AlertDialog.Builder(this,R.style.ScriptHubDialog).setTitle("更新已有脚本")
-        .setMessage(if (network) meta+"确认替换当前脚本？保留浏览器分配及启用状态，可回退上一版。" else "覆盖源码为 "+field("version","未知版本")+"？保留浏览器分配及启用状态。")
-        .setNeutralButton("查看源码") { _,_ -> showSource("新源码",preview) { previewImport(source, origin, dependencyCode) } }
-        .setNegativeButton("取消",null).setPositiveButton("确认更新") { _,_ ->
+      AlertDialog.Builder(this,R.style.ScriptHubDialog).setTitle(getString(R.string.hub_update_script))
+        .setMessage(if (network) meta+getString(R.string.hub_replace_this_script_browser_assignments_and) else getString(R.string.hub_replace_source_with)+field("version",getString(R.string.hub_unknown_version))+getString(R.string.hub_browser_assignments_and_status_are_kept))
+        .setNeutralButton(getString(R.string.hub_view_source)) { _,_ -> showSource(getString(R.string.hub_new_source),preview) { previewImport(source, origin, dependencyCode) } }
+        .setNegativeButton(getString(R.string.hub_cancel),null).setPositiveButton(getString(R.string.hub_update)) { _,_ ->
           prefs.edit().putString("source:$id",source).putString("revision:$id",java.util.UUID.randomUUID().toString()).also(::remember).apply()
           refresh()
         }.show(); return
@@ -643,14 +643,14 @@ class ScriptManagerActivity : HubActivity() {
     val targets = browsers()
     val selected = BooleanArray(targets.size)
     val grants = metadata.filter { it.first == "grant" }.joinToString("\n") { it.second }
-    AlertDialog.Builder(this,R.style.ScriptHubDialog).setTitle(if (network) name else name+" · "+field("version","未知版本"))
-      .setMessage(if (network) meta else "匹配规则：\n"+matches.joinToString("\n")+"\n\n声明权限：\n"+grants.ifBlank { "无" }+"\n\n仅导入可信脚本。")
-      .setNeutralButton("查看源码") { _,_ ->
-        showSource("脚本源码",preview) { previewImport(source, origin, dependencyCode) }
-      }.setNegativeButton("取消",null).setPositiveButton("选择浏览器") { _,_ ->
-        AlertDialog.Builder(this,R.style.ScriptHubDialog).setTitle("分配浏览器（可稍后设置）")
+    AlertDialog.Builder(this,R.style.ScriptHubDialog).setTitle(if (network) name else name+" · "+field("version",getString(R.string.hub_unknown_version)))
+      .setMessage(if (network) meta else getString(R.string.hub_match_rules)+matches.joinToString("\n")+getString(R.string.hub_permissions)+grants.ifBlank { getString(R.string.hub_none) }+getString(R.string.hub_only_import_trusted_scripts))
+      .setNeutralButton(getString(R.string.hub_view_source)) { _,_ ->
+        showSource(getString(R.string.hub_script_source),preview) { previewImport(source, origin, dependencyCode) }
+      }.setNegativeButton(getString(R.string.hub_cancel),null).setPositiveButton(getString(R.string.hub_choose_browsers)) { _,_ ->
+        AlertDialog.Builder(this,R.style.ScriptHubDialog).setTitle(getString(R.string.hub_assign_browsers_optional))
           .setMultiChoiceItems(targets.map { browserName(it) }.toTypedArray(),selected) { _,i,checked -> selected[i]=checked }
-          .setNegativeButton("取消",null).setPositiveButton("确认导入") { _,_ ->
+          .setNegativeButton(getString(R.string.hub_cancel),null).setPositiveButton(getString(R.string.hub_confirm_import)) { _,_ ->
             val edit = prefs.edit().putString("source:$id",source).remove("deleted:$id").putString("revision:$id",java.util.UUID.randomUUID().toString())
             remember(edit)
             targets.forEachIndexed { i,pkg ->
@@ -708,9 +708,9 @@ class ScriptManagerActivity : HubActivity() {
   }
   private fun ids() = prefs.all.keys.filter { it.startsWith("source:") }.map { it.removePrefix("source:") }.sorted()
   private fun deleteScript(id:String) {
-    AlertDialog.Builder(this,R.style.ScriptHubDialog).setTitle("删除脚本")
-      .setMessage("从 ScriptHub 和已同步浏览器删除 "+id.substringAfterLast(':')+"？")
-      .setNegativeButton("取消",null).setPositiveButton("删除") { _,_ ->
+    AlertDialog.Builder(this,R.style.ScriptHubDialog).setTitle(getString(R.string.hub_delete_script))
+      .setMessage(getString(R.string.hub_delete_from_scripthub_and_synced_browsers)+id.substringAfterLast(':')+"？")
+      .setNegativeButton(getString(R.string.hub_cancel),null).setPositiveButton(getString(R.string.hub_delete)) { _,_ ->
         val edit=prefs.edit().remove("source:$id").remove("revision:$id").remove("previous:$id").remove("origin:$id").putBoolean("deleted:$id",true)
         for(key in prefs.all.keys) if((key.startsWith("assigned:") || key.startsWith("enabled:")) && key.substringAfter(':').substringAfter(':')==id) edit.remove(key)
         edit.apply(); refresh()
@@ -739,23 +739,23 @@ class ScriptManagerActivity : HubActivity() {
       setHorizontallyScrolling(false)
     }
     body.addView(editor,LinearLayout.LayoutParams(-1,minOf(dp(380),resources.displayMetrics.heightPixels/2)))
-    fun render() { info.text="第 ${page+1} / ${pages.size} 页"; editor.setText(pages[page]); editor.setSelection(0) }
+    fun render() { info.text=getString(R.string.hub_page_number, page+1, pages.size); editor.setText(pages[page]); editor.setSelection(0) }
     fun move(delta:Int) { val next=page+delta; if(next in pages.indices) { pages[page]=editor.text.toString(); page=next; render() } }
     body.addView(LinearLayout(this).apply {
-      addView(action("上一页") { move(-1) },LinearLayout.LayoutParams(0,-2,1f))
-      addView(action("下一页") { move(1) },LinearLayout.LayoutParams(0,-2,1f))
+      addView(action(getString(R.string.hub_previous)) { move(-1) },LinearLayout.LayoutParams(0,-2,1f))
+      addView(action(getString(R.string.hub_next)) { move(1) },LinearLayout.LayoutParams(0,-2,1f))
     })
     render()
-    val dialog=AlertDialog.Builder(this,R.style.ScriptHubDialog).setTitle("编辑脚本").setView(body)
-      .setNegativeButton("取消",null).setPositiveButton("保存",null).create()
+    val dialog=AlertDialog.Builder(this,R.style.ScriptHubDialog).setTitle(getString(R.string.hub_edit_script)).setView(body)
+      .setNegativeButton(getString(R.string.hub_cancel),null).setPositiveButton(getString(R.string.hub_save),null).create()
     dialog.setOnShowListener {
       dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
         pages[page]=editor.text.toString()
         val source=pages.joinToString("")
         if(backupId(source)!=id) {
-          Toast.makeText(this,"脚本无效、超出大小限制或标识已改变",Toast.LENGTH_LONG).show()
+          Toast.makeText(this,getString(R.string.hub_invalid_script_size_exceeded_or_id),Toast.LENGTH_LONG).show()
         } else if(prefs.getString("source:$id",null)!=original) {
-          Toast.makeText(this,"脚本已发生变化，请重新打开编辑",Toast.LENGTH_LONG).show()
+          Toast.makeText(this,getString(R.string.hub_script_changed_reopen_the_editor),Toast.LENGTH_LONG).show()
         } else {
           prefs.edit().putString("source:$id",source).putString("revision:$id",java.util.UUID.randomUUID().toString())
               .also { if (id.startsWith(NetworkModule.PREFIX)) it.putString("previous:$id",original) }.apply()
@@ -767,8 +767,8 @@ class ScriptManagerActivity : HubActivity() {
     dialog.show()
   }
   private val gesturePrefs by lazy { getSharedPreferences("scripthub_ui",0) }
-  private fun gestureSettings() {
-    val options=arrayOf("编辑脚本","删除脚本","关闭手势")
+  private fun showSettings() {
+    val options=arrayOf(getString(R.string.hub_edit_script),getString(R.string.hub_delete_script),getString(R.string.hub_off))
     val values=arrayOf("edit","delete","none")
     val body=column().apply { setPadding(dp(20),dp(8),dp(20),dp(8)) }
     fun picker(title:String,key:String,fallback:String):Spinner {
@@ -779,13 +779,28 @@ class ScriptManagerActivity : HubActivity() {
         body.addView(this,LinearLayout.LayoutParams(-1,dp(52)))
       }
     }
-    val left=picker("左滑","swipe_left","edit")
-    val right=picker("右滑","swipe_right","delete")
-    AlertDialog.Builder(this,R.style.ScriptHubDialog).setTitle("手势设置").setView(body)
-      .setNeutralButton("恢复默认") { _,_ -> gesturePrefs.edit().remove("swipe_left").remove("swipe_right").apply(); refresh() }
-      .setNegativeButton("取消",null).setPositiveButton("保存") { _,_ ->
+    val tags = listOf("", "zh", "en", "ja", "ko")
+    val current = gesturePrefs.getString("language", "")
+    body.addView(label(getString(R.string.hub_language),14f,true))
+    val language = Spinner(this).apply {
+      adapter = ArrayAdapter(this@ScriptManagerActivity, android.R.layout.simple_spinner_dropdown_item,
+          listOf(getString(R.string.hub_follow_system), "简体中文", "English", "日本語", "한국어"))
+      setSelection(tags.indexOf(current.orEmpty()).coerceAtLeast(0))
+      body.addView(this, LinearLayout.LayoutParams(-1,dp(52)))
+    }
+    fun changeLanguage(tag: String) {
+      if (current != tag) {
+        gesturePrefs.edit().putString("language", tag).apply()
+        recreate()
+      } else refresh()
+    }
+    val left=picker(getString(R.string.hub_swipe_left),"swipe_left","edit")
+    val right=picker(getString(R.string.hub_swipe_right),"swipe_right","delete")
+    AlertDialog.Builder(this,R.style.ScriptHubDialog).setTitle(getString(R.string.hub_settings)).setView(ScrollView(this).apply { addView(body) })
+      .setNeutralButton(getString(R.string.hub_reset)) { _,_ -> gesturePrefs.edit().remove("swipe_left").remove("swipe_right").apply(); changeLanguage("") }
+      .setNegativeButton(getString(R.string.hub_cancel),null).setPositiveButton(getString(R.string.hub_save)) { _,_ ->
         gesturePrefs.edit().putString("swipe_left",values[left.selectedItemPosition]).putString("swipe_right",values[right.selectedItemPosition]).apply()
-        refresh()
+        changeLanguage(tags[language.selectedItemPosition])
       }.show()
   }
   private fun swipeCard(id:String, content:View):View {
@@ -824,7 +839,7 @@ class ScriptManagerActivity : HubActivity() {
       if(kind=="none") return
       val button=Button(this).apply {
         visibility=View.INVISIBLE; stateListAnimator=null; elevation=0f; translationZ=0f
-        text=if(kind=="delete") "删除" else "编辑"
+        text=if(kind=="delete") getString(R.string.hub_delete) else getString(R.string.hub_edit)
         setTextColor(Color.WHITE)
         backgroundTintList=null
         background=touch(if(kind=="delete") destructive else accent,0)
@@ -900,8 +915,8 @@ class ScriptManagerActivity : HubActivity() {
     if (inRepository) return
     list.removeAllViews()
     inventory.clear()
-    heading.text = if (browserTab) "浏览器" else "脚本库"
-    search.hint = if (browserTab) "搜索名称或包名" else "搜索脚本、命名空间或目标网址"
+    heading.text = if (browserTab) getString(R.string.hub_browsers) else getString(R.string.hub_script_library)
+    search.hint = if (browserTab) getString(R.string.hub_search_name_or_package) else getString(R.string.hub_search_scripts_namespaces_or_sites)
     segments.visibility = if (browserTab) View.GONE else View.VISIBLE
     for (i in 0 until segments.childCount) {
       val selected = i == filterIndex
@@ -917,8 +932,8 @@ class ScriptManagerActivity : HubActivity() {
     val ids = ids()
     val active = ids.filter { id -> browsers.any { enabled(it,id) } }.toSet()
     summary.text = if (browserTab)
-        "共 ${browsers.size} 个  ·  已同步 ${browsers.count { prefs.contains("inventory:$it") }} 个"
-        else "共 ${ids.size} 个脚本  ·  已启用 ${active.size} 个  ·  ${browsers.size} 个浏览器"
+        getString(R.string.hub_total_synced, browsers.size, browsers.count { prefs.contains("inventory:$it") })
+        else getString(R.string.hub_scripts_enabled_browsers, ids.size, active.size, browsers.size)
     val q = search.text.toString().trim()
     val group = column().apply {
       background = panel(surface,18)
@@ -937,19 +952,19 @@ class ScriptManagerActivity : HubActivity() {
               .getOrElse { Glyph("globe",accent) })
         }
         val synced = prefs.contains("inventory:$pkg")
-        val detail = "启用 ${ids.count { enabled(pkg,it) }} 个脚本  ·  " + if (synced) "已同步" else "尚未同步"
+        val detail = getString(R.string.hub_enabled_scripts, ids.count { enabled(pkg,it) }) + if (synced) getString(R.string.hub_synced) else getString(R.string.hub_not_synced)
         val open = expandedBrowser == pkg
         addItem(entry(name,detail,icon,open,{ expandedBrowser = if (open) null else pkg }) {
-          addView(label(pkg + if (synced) "" else "\n请检查 LSPosed 作用域",13f).apply {
+          addView(label(pkg + if (synced) "" else getString(R.string.hub_check_lsposed_scope),13f).apply {
             setPadding(dp(16),dp(12),dp(16),dp(8))
           })
           for (id in ids) addView(switchFor(pkg,id,id.substringAfterLast(':')),full())
           addView(rule(14))
           val actions = row()
           packageManager.getLaunchIntentForPackage(pkg)?.let { launch ->
-            actions.addView(action("打开浏览器") { startActivity(launch) },weight())
+            actions.addView(action(getString(R.string.hub_open_browser)) { startActivity(launch) },weight())
           }
-          actions.addView(action("适配日志") { openLogs() },weight())
+          actions.addView(action(getString(R.string.hub_browser_logs)) { openLogs() },weight())
           addView(actions,full())
         })
       }
@@ -969,7 +984,7 @@ class ScriptManagerActivity : HubActivity() {
         val version = hit.version
         val name = id.substringAfterLast(':')
         val count = browsers.count { enabled(it,id) }
-        val detail = (if (id.startsWith(NetworkModule.PREFIX)) "网络 · " else "") + (if (count == 0) "未启用" else "已在 $count 个浏览器启用") +
+        val detail = (if (id.startsWith(NetworkModule.PREFIX)) getString(R.string.hub_network_alt) else "") + (if (count == 0) getString(R.string.hub_disabled) else getString(R.string.hub_enabled_in_browsers, count)) +
             "  ·  " + (version?.let { "v$it" } ?: id.substringBeforeLast(':'))
         val open = expandedScript == id
         val item = entry(name,detail,scriptIcon(id),open,{ expandedScript = if (open) null else id },hit.rule) {
@@ -978,31 +993,31 @@ class ScriptManagerActivity : HubActivity() {
             ellipsize = android.text.TextUtils.TruncateAt.END
             setPadding(dp(16),dp(12),dp(16),dp(4))
           })
-          if (browsers.isEmpty()) addView(label("尚未发现可分配的浏览器").apply {
+          if (browsers.isEmpty()) addView(label(getString(R.string.hub_no_browsers_available_to_assign)).apply {
             setPadding(dp(16),dp(12),dp(16),dp(12))
           })
           for (pkg in browsers) addView(switchFor(pkg,id,browserName(pkg) +
-              if (installed(pkg,id)) " · 已安装" else " · 分配"),full())
+              if (installed(pkg,id)) getString(R.string.hub_installed) else getString(R.string.hub_assign)),full())
           addView(rule(14))
           if (id.startsWith(NetworkModule.PREFIX)) {
             val updates = row()
             prefs.getString("origin:$id",null)?.let { url ->
-              updates.addView(action("检查更新") { downloadScript(url) },weight())
+              updates.addView(action(getString(R.string.hub_check_for_updates)) { downloadScript(url) },weight())
             }
-            if (prefs.contains("previous:$id")) updates.addView(action("回退上一版") {
+            if (prefs.contains("previous:$id")) updates.addView(action(getString(R.string.hub_roll_back)) {
               prefs.getString("previous:$id",null)?.let { previewImport(it) }
             },weight())
             if (updates.childCount > 0) addView(updates,full())
           }
           val actions = row()
-          actions.addView(action("查看源码") { showSource(name,source) },weight())
-          actions.addView(action("编辑") { editScript(id) },weight())
-          actions.addView(action("删除") { deleteScript(id) }.apply { setTextColor(destructive) },weight())
+          actions.addView(action(getString(R.string.hub_view_source)) { showSource(name,source) },weight())
+          actions.addView(action(getString(R.string.hub_edit)) { editScript(id) },weight())
+          actions.addView(action(getString(R.string.hub_delete)) { deleteScript(id) }.apply { setTextColor(destructive) },weight())
           addView(actions,full())
         }
         addItem(swipeCard(id,item))
       }
-      if (q.isNotEmpty()) summary.text = "找到 $shown 个脚本  ·  目标规则匹配 $byTarget 个"
+      if (q.isNotEmpty()) summary.text = getString(R.string.hub_scripts_found_site_matches, shown, byTarget)
     }
     if (group.childCount == 0) {
       val empty = column().apply {
@@ -1016,19 +1031,19 @@ class ScriptManagerActivity : HubActivity() {
         scaleType = ImageView.ScaleType.CENTER
       },LinearLayout.LayoutParams(dp(60),dp(60)))
       empty.addView(label(when {
-        filtered -> "没有匹配结果"
-        browserTab -> "未发现浏览器"
-        else -> "还没有脚本"
+        filtered -> getString(R.string.hub_no_matches)
+        browserTab -> getString(R.string.hub_no_browsers_found)
+        else -> getString(R.string.hub_no_scripts_yet)
       },19f,true).apply { gravity = Gravity.CENTER },full(15,5))
       empty.addView(label(when {
-        filtered -> "试试其他关键词或清除筛选"
-        browserTab -> "安装浏览器后，检查 LSPosed 作用域"
-        else -> "通过链接或本地文件添加第一个脚本"
+        filtered -> getString(R.string.hub_try_another_keyword_or_clear_filters)
+        browserTab -> getString(R.string.hub_install_a_browser_and_check_lsposed)
+        else -> getString(R.string.hub_add_a_script_from_a_url)
       }).apply { gravity = Gravity.CENTER },full(0,12))
       empty.addView(action(when {
-        filtered -> "清除筛选"
-        browserTab -> "查看日志"
-        else -> "导入脚本"
+        filtered -> getString(R.string.hub_clear_filters)
+        browserTab -> getString(R.string.hub_view_logs)
+        else -> getString(R.string.hub_import_scripts)
       }) {
         when {
           filtered -> { filterIndex = 0; search.setText(""); refresh() }

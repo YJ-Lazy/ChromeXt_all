@@ -15,19 +15,19 @@ class DiagnosticsActivity : HubActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
-    title = "ScriptHub 诊断日志"
+    title = getString(R.string.hub_scripthub_diagnostics)
     val root = column()
     val body = column().apply { setPadding(dp(16),dp(4),dp(16),dp(10)) }
     val bar = row()
-    bar.addView(tool("back","返回") { finish() })
+    bar.addView(tool("back",getString(R.string.hub_back)) { finish() })
     bar.addView(label("ScriptHub  " + BuildConfig.VERSION_NAME + " · " + BuildConfig.VERSION_CODE,14f),weight())
-    bar.addView(tool("refresh","刷新模块日志") { refreshLogs() })
-    bar.addView(tool("upload","分享日志") { shareLogs() })
+    bar.addView(tool("refresh",getString(R.string.hub_refresh_module_logs)) { refreshLogs() })
+    bar.addView(tool("upload",getString(R.string.hub_share_logs)) { shareLogs() })
     body.addView(bar,full())
     val compact = resources.configuration.screenHeightDp < 500
     val titleRow = row()
-    titleRow.addView(label("诊断日志",if (compact) 21f else 32f,true),weight())
-    titleRow.addView(action("删除") { deleteLogs() }.apply {
+    titleRow.addView(label(getString(R.string.hub_diagnostics),if (compact) 21f else 32f,true),weight())
+    titleRow.addView(action(getString(R.string.hub_delete)) { deleteLogs() }.apply {
       setTextColor(destructive)
       background = touch(Color.TRANSPARENT)
     },LinearLayout.LayoutParams(-2,-2))
@@ -46,14 +46,14 @@ class DiagnosticsActivity : HubActivity() {
       setTextIsSelectable(true)
       setLineSpacing(dp(3).toFloat(),1f)
       setPadding(dp(15),dp(14),dp(15),dp(14))
-      hint = "暂无日志，打开已勾选的浏览器后刷新。"
+      hint = getString(R.string.hub_no_logs_open_a_selected_browser)
       setHintTextColor(muted)
     }
     scroll.addView(logText)
     body.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
     val actions = row()
-    actions.addView(action("Root 读取") { refreshLogs(true) },weight().apply { marginEnd = dp(5) })
-    actions.addView(action("复制适配日志") { copyReport() }.apply {
+    actions.addView(action(getString(R.string.hub_read_via_root)) { refreshLogs(true) },weight().apply { marginEnd = dp(5) })
+    actions.addView(action(getString(R.string.hub_copy_browser_logs)) { copyReport() }.apply {
       setTextColor(Color.WHITE)
       background = touch(primaryFill)
     },weight().apply { marginStart = dp(5) })
@@ -69,41 +69,41 @@ class DiagnosticsActivity : HubActivity() {
         BuildConfig.BUILD_TYPE + "\n" + logText.text
     val result = runCatching {
       getSystemService(android.content.ClipboardManager::class.java)
-          .setPrimaryClip(android.content.ClipData.newPlainText("浏览器适配日志",report))
+          .setPrimaryClip(android.content.ClipData.newPlainText(getString(R.string.hub_browser_compatibility_logs),report))
     }
-    Toast.makeText(this, if (result.isSuccess) "适配日志已复制" else "复制失败，请选择部分日志复制",
+    Toast.makeText(this, if (result.isSuccess) getString(R.string.hub_browser_logs_copied) else getString(R.string.hub_copy_failed_select_a_smaller_section),
         Toast.LENGTH_SHORT).show()
   }
 
   private fun refreshLogs(rootMode: Boolean = false) {
     val token=++generation
-    status.text = if (rootMode) "正在读取 Root 日志…" else "正在读取模块日志…"
+    status.text = if (rootMode) getString(R.string.hub_reading_root_logs) else getString(R.string.hub_reading_module_logs)
     Thread {
       val result = if (rootMode) LogRecorder.readRoot(this) else LogRecorder.read(this)
       runOnUiThread {
         if (token != generation || isDestroyed) return@runOnUiThread
         logText.text = result
-        val source = if (rootMode) "Root 读取" else "模块日志"
+        val source = if (rootMode) getString(R.string.hub_read_via_root) else getString(R.string.hub_module_logs)
         val time = android.text.format.DateFormat.getTimeFormat(this).format(java.util.Date())
-        status.text = "$source  ·  $time  ·  " + (if (result.isBlank()) "暂无记录" else "已刷新")
+        status.text = "$source  ·  $time  ·  " + (if (result.isBlank()) getString(R.string.hub_no_records) else getString(R.string.hub_refreshed))
       }
     }.start()
   }
 
   private fun deleteLogs() {
     android.app.AlertDialog.Builder(this,R.style.ScriptHubDialog)
-      .setTitle("删除模块日志")
-      .setMessage("删除本模块保存的历史日志，新日志仍会继续显示。不会删除其他模块或系统日志；Root 增强读取仍可能显示原始历史记录。")
-      .setNegativeButton("取消", null)
-      .setPositiveButton("删除") { _, _ ->
+      .setTitle(getString(R.string.hub_delete_module_logs))
+      .setMessage(getString(R.string.hub_clear_saved_history_for_this_module))
+      .setNegativeButton(getString(R.string.hub_cancel), null)
+      .setPositiveButton(getString(R.string.hub_delete)) { _, _ ->
         val token=++generation
-        status.text = "正在清除历史日志…"
+        status.text = getString(R.string.hub_clearing_logs)
         Thread {
           val ok = LogRecorder.clear(this)
           runOnUiThread {
             if (token != generation || isDestroyed) return@runOnUiThread
             if (ok) logText.text = ""
-            status.text = if (ok) "历史日志已清除" else "清除失败，请重试"
+            status.text = if (ok) getString(R.string.hub_history_cleared) else getString(R.string.hub_clear_failed_try_again)
           }
         }.start()
       }.show()
@@ -113,10 +113,10 @@ class DiagnosticsActivity : HubActivity() {
     startActivity(Intent.createChooser(
         Intent(Intent.ACTION_SEND).apply {
           type = "text/plain"
-          putExtra(Intent.EXTRA_SUBJECT, "ScriptHub 浏览器适配日志")
+          putExtra(Intent.EXTRA_SUBJECT, getString(R.string.hub_scripthub_browser_logs))
           putExtra(Intent.EXTRA_TEXT, logText.text.toString().takeLast(200000))
         },
-        "分享诊断日志",
+        getString(R.string.hub_share_diagnostics),
     ))
   }
 }
