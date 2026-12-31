@@ -8,9 +8,22 @@ async function installScript(force = false) {
   if (!force) {
     dialog.showModal();
   } else {
-    dialog.close();
-    const script = document.body.innerText;
-    Symbol.ChromeXt.dispatch("installScript", script);
+    const meta = document.querySelector("#meta");
+    const code = document.querySelector("#code");
+    // Translation widgets and editor controls are not part of the userscript.
+    const script = meta && code
+      ? meta.innerText.trimEnd() + "\n" + code.innerText
+      : document.querySelector("body > pre")?.innerText;
+    if (!script || !script.includes("==/UserScript==")) {
+      window.alert("Invalid UserScript");
+      return;
+    }
+    try {
+      Symbol.ChromeXt.dispatch("installScript", script);
+      dialog.close();
+    } catch {
+      window.alert("Installation failed. Open ScriptHub to import the script URL.");
+    }
   }
 }
 
@@ -18,8 +31,8 @@ function renderEditor(code, alertEncoding) {
   let scriptMeta = document.querySelector("#meta");
   if (scriptMeta) return;
   const separator = "==/UserScript==\n";
-  const script = code.innerHTML.split(separator);
-  if (separator.length == 1) return;
+  const script = code.innerHTML.replace(/\r\n?/g, "\n").split(separator);
+  if (script.length === 1) return;
   let html = (script.shift() + separator).replace(
     "GM.ChromeXt",
     "<em>GM.ChromeXt</em>"

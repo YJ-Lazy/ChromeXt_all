@@ -178,9 +178,16 @@ object Listener {
       val payload = data.optString("payload")
       if (checkPermisson(action, key, currentTab)) {
         if (Chrome.packageName == "com.quark.browser") Log.d("[CX-BRIDGE] action=${action.take(40)}")
-        val callback = on(action, payload, currentTab, auxObject, frameId)
+        val callback = try {
+          on(action, payload, currentTab, auxObject, frameId)
+        } catch (e: Exception) {
+          if (action == "installScript") Handler(Chrome.getContext().mainLooper).post {
+            Log.toast(Chrome.getContext(), "安装失败，请通过悬浮菜单导入")
+          }
+          throw e
+        }
         if (callback != null) Chrome.evaluateJavascript(listOf(callback), currentTab, frameId)
-      } else if (Chrome.packageName == "com.quark.browser") {
+      } else if (Chrome.packageName == "com.quark.browser" || action == "installScript") {
         Log.w("[CX-BRIDGE] rejected action")
       }
     }
@@ -270,7 +277,7 @@ object Listener {
             scripts.removeAll(scripts.filter { it.id == script.id })
             scripts.add(script)
           }
-          if (Chrome.packageName == "com.quark.browser") {
+          if (Chrome.packageName == "com.quark.browser" || org.matrix.chromext.hook.ChromeFloatingEntry.supports(Chrome.packageName.orEmpty())) {
             Log.i("[CX-INSTALL] script saved")
             Handler(Chrome.getContext().mainLooper).post { Log.toast(Chrome.getContext(), "脚本安装成功") }
           }

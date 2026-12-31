@@ -164,6 +164,10 @@ class ScriptManagerActivity : HubActivity() {
     })
     mount(root)
     if (state?.getBoolean("repository") == true) showRepository(state) else scroll.requestFocus()
+    if (state == null && intent.action == "org.matrix.chromext.IMPORT_URL") {
+      val link = intent.data?.takeIf { it.scheme == "https" && !it.host.isNullOrBlank() && it.userInfo == null }
+      importDialog(link?.toString().orEmpty())
+    }
   }
 
   private fun leaveRepository() {
@@ -320,8 +324,9 @@ class ScriptManagerActivity : HubActivity() {
     }.start()
   }
 
-  private fun importDialog() {
+  private fun importDialog(initialUrl: String = "") {
     val input = EditText(android.view.ContextThemeWrapper(this,R.style.ScriptHubDialog)).apply { background=panel(soft,14); setTextColor(ink); setHintTextColor(muted); setPadding(dp(14),dp(12),dp(14),dp(12)); hint = getString(R.string.hub_script_url_or_target_site); setSingleLine(true); inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI }
+    if (initialUrl.isNotEmpty()) input.setText(initialUrl)
     AlertDialog.Builder(this,R.style.ScriptHubDialog).setTitle(getString(R.string.hub_import_from_url)).setView(column().apply { setPadding(dp(24),dp(12),dp(24),dp(8)); addView(input,LinearLayout.LayoutParams(-1,-2)) })
       .setMessage(getString(R.string.hub_supports_userscripts_and_network_configs_quantumult))
       .setNegativeButton(getString(R.string.hub_cancel),null).setNeutralButton(getString(R.string.hub_paste_code)) { _,_ ->

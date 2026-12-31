@@ -11,7 +11,6 @@ import android.widget.PopupMenu
 import org.matrix.chromext.Chrome
 import org.matrix.chromext.script.Local
 import org.matrix.chromext.utils.Log
-import org.matrix.chromext.utils.isUserScript
 import org.matrix.chromext.proxy.UserScriptProxy
 import java.lang.ref.WeakReference
 
@@ -87,19 +86,38 @@ object ChromeFloatingEntry : Application.ActivityLifecycleCallbacks {
   override fun onActivitySaveInstanceState(a: Activity, state: Bundle) {}
 
   // Resolve the foreground tab from this activity rather than a cached background tab.
-  private fun currentTab(a: Activity): Any? {
+  private fun currentTab(a: Activity, previewOnly: Boolean = false): Any? {
+    fun usable(value: Any) = runCatching { Chrome.checkTab(value) }.getOrDefault(false) ||
+        (previewOnly && UserScriptHook.isInit && UserScriptProxy.tabImpl.isInstance(value))
     val methods = generateSequence<Class<*>>(a.javaClass) { it.superclass }
         .flatMap { it.declaredMethods.asSequence() }
         .filter { it.parameterCount == 0 }
     val direct = methods.firstOrNull { it.name == "getActivityTab" || it.name == "getCurrentTab" }
     val tab = runCatching { direct?.apply { isAccessible = true }?.invoke(a) }.getOrNull()
-    if (tab != null && runCatching { Chrome.checkTab(tab) }.getOrDefault(false)) return tab
+    if (tab != null && usable(tab)) return tab
     val provider = runCatching {
       methods.firstOrNull { it.name == "getActivityTabProvider" }?.apply { isAccessible = true }?.invoke(a)
     }.getOrNull() ?: return null
     val provided = runCatching { provider.javaClass.getMethod("get").invoke(provider) }.getOrNull()
-    return provided?.takeIf { runCatching { Chrome.checkTab(it) }.getOrDefault(false) }
+    return provided?.takeIf { usable(it) }
   }
+  // Never automatically download or install a URL obtained from a browser tab.
+  private fun importCurrent(a: Activity) {
+    val link = runCatching {
+      val tab = currentTab(a, previewOnly = true) ?: return@runCatching null
+      val url = runCatching { Chrome.getUrl(tab) }.getOrNull()
+          ?: UserScriptProxy.parseUrl(UserScriptProxy.getUrl?.invoke(tab))
+      url?.let { Uri.parse(it) }?.takeIf {
+        it.scheme == "https" && it.userInfo == null && !it.host.isNullOrBlank()
+      }
+    }.onFailure { Log.ex(it, "[CX-INSTALL] Cannot read foreground URL") }.getOrNull()
+    val intent = Intent("org.matrix.chromext.IMPORT_URL")
+        .setClassName("org.matrix.chromext", "org.matrix.chromext.ScriptManagerActivity")
+        .setData(link)
+    a.startActivity(intent)
+    if (link == null) Log.toast(a, "未读取到当前网址，请粘贴脚本链接")
+  }
+
   private fun showMenu(a: Activity, anchor: View) {
     val menu = PopupMenu(a, anchor)
     menu.menu.add(0, 1, 0, "脚本管理")
@@ -115,19 +133,18 @@ object ChromeFloatingEntry : Application.ActivityLifecycleCallbacks {
             a.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://jing.matrix-transformation.dev/ChromeXt/"))
                 .setPackage(a.packageName))
           }
-          2, 3 -> {
+          2 -> importCurrent(a)
+          3 -> {
             val tab = currentTab(a)
             if (tab == null || !UserScriptHook.isInit) {
               Log.toast(a, "当前标签页暂不可用，请使用浏览器原生菜单")
             } else {
               val url = Chrome.getUrl(tab)
-              if (item.itemId == 2 && isUserScript(url)) {
-                Chrome.evaluateJavascript(listOf("Symbol.installScript(true);"), tab)
-              } else if (item.itemId == 3 && url != null &&
+              if (url != null &&
                   (url.startsWith("https://") || url.startsWith("http://"))) {
                 UserScriptProxy.evaluateJavascript(Local.openEruda, tab)
               } else {
-                Log.toast(a, if (item.itemId == 2) "请先打开脚本源码页面" else "当前页面不支持控制台")
+                Log.toast(a, "当前页面不支持控制台")
               }
             }
           }
