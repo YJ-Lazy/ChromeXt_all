@@ -104,7 +104,33 @@ jobs:
       if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master' && github.repository == 'YJ-Lazy/ChromeXt_all'
       uses: actions/upload-artifact@v7
       with:
+        name: ChromeXt-release.apk
         path: signed/ChromeXt-release.apk
         archive: false
         if-no-files-found: error
         retention-days: 14
+
+  publish-v43:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master' && github.repository == 'YJ-Lazy/ChromeXt_all' && github.event.head_commit.message == 'Release ScriptHub v4.3 (45)'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: ChromeXt-release.apk
+          path: dist
+      - name: Publish signed ScriptHub v4.3
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          apk=$(find dist -type f -name ChromeXt-release.apk)
+          test -s "$apk"
+          cp "$apk" ScriptHub-v4.3.apk
+          gh release create v4.3 ScriptHub-v4.3.apk --target "$GITHUB_SHA" --title 'ScriptHub v4.3' --notes-file releases/v4.3.md --latest

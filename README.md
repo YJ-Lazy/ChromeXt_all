@@ -5,11 +5,22 @@
 
 基于 [ChromeXt](https://github.com/JingMatrix/ChromeXt) 开发的 Android 浏览器用户脚本增强模块，支持夸克 UC/U4 内核及 Chromium 浏览器，并提供独立的脚本管理 APP。
 
-**LSP 开发版已迁移至现代 libxposed API 102，要求框架支持 API 102（Android 8.0+）。模块 APP 无需单独授予 Root 权限，Root 仅用于可选增强日志读取。旧版 API 82 框架不再适用于此构建。独立 Zygisk 版仍在 zygisk-standalone 分支。**
+**LSP 版已迁移至现代 libxposed API 102，要求框架支持 API 102（Android 8.0+）。模块 APP 无需单独授予 Root 权限，Root 仅用于可选增强日志读取。旧版 API 82 框架不再适用于此构建。独立 Zygisk 版仍在 zygisk-standalone 分支。**
 
 [下载正式版 APK](https://github.com/YJ-Lazy/ChromeXt_all/releases/latest) · [构建产物（Actions）](https://github.com/YJ-Lazy/ChromeXt_all/actions/workflows/android.yml) · [问题反馈](https://github.com/YJ-Lazy/ChromeXt_all/issues) · [上游英文文档](README.upstream.md)
 
-## v4.2 更新内容
+## v4.3 正式版（构建 45）
+
+- 设置新增语言选择，支持中文、英语、日语和韩语。
+- 新增脚本仓库，可搜索、筛选、预览和导入脚本，也能添加多个自定义来源。
+- 脚本库支持按域名或完整网址查找匹配脚本，方便排查重复项。修复打开页面时自动弹出键盘的问题。
+- 更新脚本库、浏览器和日志界面，支持深色模式、启用状态筛选和自定义滑动操作。
+- 夸克适配聚焦脚本注入和运行日志，网页导航与下载交由浏览器处理。
+- 网络脚本（实验性）支持导入 Quantumult X、Loon、Surge、Shadowrocket 和 Stash 的部分 HTTP 规则。可从完整域名列表授权，更新时保留选择。规则能否生效取决于浏览器和脚本，仅导入可信来源。
+
+**升级提示**：需要 Android 8.0 及以上和支持 libxposed API 102 的框架。v4.2 使用 Debug 签名，本版采用中央签名。请先导出脚本备份，如遇签名冲突，卸载旧版后安装并恢复脚本。重新启用模块、确认作用域并重启目标浏览器。
+
+## 历史更新
 
 构建 41 支持在「脚本库」按目标网页查找脚本。输入 `cocoaview.cc` 查找本站及子域名的 `@match`、`@include`，不列出仅匹配全站的通用规则。粘贴完整网址可按协议和路径匹配通配符规则，并考虑 `@exclude`、`@exclude-match`。正则规则只做文本检索。蓝字显示命中的首条规则，点开可查看完整内容。同一脚本只计一次，目标相同的脚本可能功能不同。
 
